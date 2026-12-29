@@ -31,6 +31,11 @@
   display: none !important;
 }
 
+/* Feed cards and shelves hidden by an active channel group filter (groups.js). */
+[data-ytt-group-hidden] {
+  display: none !important;
+}
+
 /* The speed button in the player's control bar (speed.js). */
 .ytp-button.ytt-speed {
   width: auto;
@@ -61,4 +66,624 @@
 
 .ytt-toast.ytt-show {
   opacity: 1;
+}
+
+/* Channel group controls, sidebar tree, and feed filter bar (groups.js).
+   Scoped theme tokens inherit YouTube's --yt-spec-* variables when available and fall back
+   cleanly in both light and dark modes. */
+.ytt-group-btn,
+.ytt-group-menu,
+#ytt-guide-groups,
+.ytt-filter-bar {
+  --ytt-menu-base: #fff;
+  --ytt-menu-bg: var(--yt-spec-menu-background, #fff);
+  --ytt-chip-bg: var(--yt-spec-badge-chip-background, rgba(0, 0, 0, 0.05));
+  --ytt-hover: var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.1));
+  --ytt-active: var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.12));
+  --ytt-text: var(--yt-spec-text-primary, #0f0f0f);
+  --ytt-dim: var(--yt-spec-text-secondary, #606060);
+  --ytt-line: var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.12));
+  --ytt-accent: var(--yt-spec-call-to-action, #065fd4);
+  --ytt-danger: #c00;
+  box-sizing: border-box;
+  font-family: "YouTube Noto", Roboto, Arial, Helvetica, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+}
+
+html[dark] .ytt-group-btn,
+html[dark] .ytt-group-menu,
+html[dark] #ytt-guide-groups,
+html[dark] .ytt-filter-bar {
+  --ytt-menu-base: #282828;
+  --ytt-menu-bg: var(--yt-spec-menu-background, #282828);
+  --ytt-chip-bg: var(--yt-spec-badge-chip-background, rgba(255, 255, 255, 0.1));
+  --ytt-hover: var(--yt-spec-10-percent-layer, rgba(255, 255, 255, 0.14));
+  --ytt-active: var(--yt-spec-10-percent-layer, rgba(255, 255, 255, 0.18));
+  --ytt-text: var(--yt-spec-text-primary, #f1f1f1);
+  --ytt-dim: var(--yt-spec-text-secondary, #aaa);
+  --ytt-line: var(--yt-spec-10-percent-layer, rgba(255, 255, 255, 0.14));
+  --ytt-accent: var(--yt-spec-call-to-action, #3ea6ff);
+  --ytt-danger: #ff4e45;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([dark]):not([system-icons]) .ytt-group-btn,
+  html:not([dark]):not([system-icons]) .ytt-group-menu,
+  html:not([dark]):not([system-icons]) #ytt-guide-groups,
+  html:not([dark]):not([system-icons]) .ytt-filter-bar {
+    --ytt-menu-base: #282828;
+    --ytt-menu-bg: var(--yt-spec-menu-background, #282828);
+    --ytt-chip-bg: var(--yt-spec-badge-chip-background, rgba(255, 255, 255, 0.1));
+    --ytt-hover: var(--yt-spec-10-percent-layer, rgba(255, 255, 255, 0.14));
+    --ytt-active: var(--yt-spec-10-percent-layer, rgba(255, 255, 255, 0.18));
+    --ytt-text: var(--yt-spec-text-primary, #f1f1f1);
+    --ytt-dim: var(--yt-spec-text-secondary, #aaa);
+    --ytt-line: var(--yt-spec-10-percent-layer, rgba(255, 255, 255, 0.14));
+    --ytt-accent: var(--yt-spec-call-to-action, #3ea6ff);
+    --ytt-danger: #ff4e45;
+  }
+}
+
+.ytt-group-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  max-width: 220px;
+  margin-left: 8px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 18px;
+  background: var(--ytt-chip-bg);
+  color: var(--ytt-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.ytt-group-btn:hover {
+  background: var(--ytt-hover);
+}
+
+.ytt-group-btn[data-ytt-assigned] {
+  border-color: var(--ytt-line);
+}
+
+yt-flexible-actions-view-model .ytt-group-btn {
+  margin-left: 0;
+}
+
+.ytt-group-btn-compact {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-size: 13px;
+}
+
+.ytt-group-btn .ytt-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.ytt-group-btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Assign dropdown popover. */
+.ytt-group-menu {
+  position: fixed;
+  z-index: 2600;
+  width: 260px;
+  max-width: calc(100vw - 16px);
+  padding: 8px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 12px;
+  /* Paint YouTube's menu token over an explicit opaque base via separate declarations so empty
+     or transparent token values never invalidate or clear the opaque fallback. */
+  background-color: var(--ytt-menu-base);
+  background-image: linear-gradient(var(--ytt-menu-bg), var(--ytt-menu-bg));
+  color: var(--ytt-text);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.ytt-menu-header {
+  padding: 2px 6px 8px;
+  border-bottom: 1px solid var(--ytt-line);
+  margin-bottom: 6px;
+}
+
+.ytt-menu-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--ytt-dim);
+  font-size: 12px;
+}
+
+.ytt-menu-list {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.ytt-menu-empty {
+  padding: 8px 6px;
+  color: var(--ytt-dim);
+  font-size: 12px;
+}
+
+.ytt-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  border-radius: 8px;
+}
+
+.ytt-menu-row:hover {
+  background: var(--ytt-hover);
+}
+
+.ytt-menu-sub {
+  padding-left: 22px;
+}
+
+.ytt-menu-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.ytt-menu-check input {
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--ytt-accent);
+}
+
+.ytt-menu-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ytt-menu-sub-add,
+.ytt-menu-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ytt-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ytt-menu-sub-add:hover,
+.ytt-menu-submit:hover {
+  background: var(--ytt-hover);
+  color: var(--ytt-text);
+}
+
+.ytt-menu-sub-form,
+.ytt-menu-create {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ytt-menu-sub-form {
+  padding: 4px 4px 4px 22px;
+}
+
+.ytt-menu-create {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ytt-line);
+}
+
+.ytt-menu-inline-input,
+.ytt-menu-create-input,
+.ytt-guide-input,
+.ytt-guide-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ytt-text);
+  font: 13px / 1.2 inherit;
+  outline: none;
+}
+
+.ytt-menu-inline-input:focus,
+.ytt-menu-create-input:focus,
+.ytt-guide-input:focus,
+.ytt-guide-rename-input:focus {
+  border-color: var(--ytt-accent);
+}
+
+/* Left sidebar group tree (#ytt-guide-groups). */
+#ytt-guide-groups {
+  padding: 12px;
+  border-top: 1px solid var(--ytt-line);
+  border-bottom: 1px solid var(--ytt-line);
+  color: var(--ytt-text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.ytt-guide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 4px 6px 8px;
+}
+
+.ytt-guide-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ytt-text);
+}
+
+.ytt-guide-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ytt-guide-icon-btn,
+.ytt-guide-text-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ytt-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ytt-guide-icon-btn {
+  width: 24px;
+  padding: 0;
+  font-size: 16px;
+}
+
+.ytt-guide-icon-btn:hover,
+.ytt-guide-text-btn:hover,
+.ytt-guide-text-btn.ytt-on {
+  background: var(--ytt-hover);
+  color: var(--ytt-text);
+}
+
+.ytt-guide-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 6px;
+}
+
+.ytt-guide-sub-form {
+  padding-left: 24px;
+}
+
+.ytt-guide-submit {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--ytt-chip-bg);
+  color: var(--ytt-text);
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ytt-guide-submit:hover {
+  background: var(--ytt-hover);
+}
+
+.ytt-guide-empty {
+  padding: 6px 8px;
+  color: var(--ytt-dim);
+  font-size: 12px;
+}
+
+.ytt-guide-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  padding: 0 4px;
+  border-radius: 10px;
+}
+
+.ytt-guide-item:hover {
+  background: var(--ytt-hover);
+}
+
+.ytt-guide-item.ytt-active {
+  background: var(--ytt-active);
+  font-weight: 500;
+}
+
+.ytt-guide-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ytt-dim);
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ytt-guide-chevron.ytt-chevron-empty {
+  cursor: default;
+  pointer-events: none;
+}
+
+.ytt-guide-chevron:hover {
+  color: var(--ytt-text);
+}
+
+.ytt-guide-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 6px 0 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ytt-guide-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ytt-guide-count {
+  color: var(--ytt-dim);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.ytt-guide-sublist {
+  padding-left: 20px;
+}
+
+.ytt-guide-subitem {
+  min-height: 32px;
+  font-size: 13px;
+}
+
+.ytt-guide-subitem .ytt-guide-main {
+  height: 30px;
+  padding-left: 6px;
+}
+
+.ytt-guide-row-ops {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.ytt-op-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 22px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ytt-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ytt-op-btn:hover:not(:disabled) {
+  background: var(--ytt-hover);
+  color: var(--ytt-text);
+}
+
+.ytt-op-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.ytt-op-danger:hover {
+  color: var(--ytt-danger);
+}
+
+.ytt-op-btn.ytt-danger-confirm {
+  padding: 0 5px;
+  background: var(--ytt-danger);
+  color: #fff;
+  font-size: 11px;
+}
+
+/* Active feed filter bar above the grid (.ytt-filter-bar). */
+.ytt-filter-bar {
+  margin: 12px 24px 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 12px;
+  background: var(--ytt-chip-bg);
+  color: var(--ytt-text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.ytt-filter-bar-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.ytt-filter-bar-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ytt-filter-bar-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ytt-filter-bar-meta {
+  color: var(--ytt-dim);
+  font-size: 12px;
+}
+
+.ytt-filter-pills,
+.ytt-filter-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ytt-filter-pill,
+.ytt-filter-action {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 15px;
+  background-color: var(--ytt-menu-base);
+  background-image: linear-gradient(var(--ytt-menu-bg), var(--ytt-menu-bg));
+  color: var(--ytt-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ytt-filter-pill:hover,
+.ytt-filter-action:hover {
+  background: var(--ytt-hover);
+}
+
+.ytt-filter-pill.ytt-active,
+.ytt-filter-action.ytt-active {
+  background: var(--ytt-text);
+  border-color: var(--ytt-text);
+  color: var(--ytt-menu-base);
+}
+
+.ytt-filter-channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ytt-line);
+}
+
+.ytt-filter-empty {
+  color: var(--ytt-dim);
+  font-size: 12px;
+}
+
+.ytt-channel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 14px;
+  background-color: var(--ytt-menu-base);
+  background-image: linear-gradient(var(--ytt-menu-bg), var(--ytt-menu-bg));
+  font-size: 12px;
+}
+
+.ytt-channel-chip-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ytt-text);
+  text-decoration: none;
+}
+
+.ytt-channel-chip-link:hover {
+  text-decoration: underline;
+}
+
+.ytt-channel-chip-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ytt-channel-chip-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.ytt-channel-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ytt-dim);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ytt-channel-chip-remove:hover {
+  background: var(--ytt-hover);
+  color: var(--ytt-danger);
 }

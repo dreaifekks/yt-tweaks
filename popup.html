@@ -47,7 +47,23 @@
       <small>控制栏上的倍速按钮：滚轮加减，点按在 1× 和上次的倍速间切换。按住 Ctrl 在视频上滚轮也行。键盘 ] 加快、[ 减慢。YouTube 最高给到 2×，Premium 4×。</small>
     </section>
 
+    <section id="groupsSync">
+      <h2>频道分组与同步</h2>
+      <div id="groupsSummary" class="sync-summary">正在读取分组…</div>
+      <div id="syncFileRow" class="sync-file" hidden>已绑定：<span id="syncFileName"></span></div>
+      <div class="btn-grid">
+        <button id="bindOpenFile" type="button" hidden>绑定同步文件</button>
+        <button id="bindNewFile" type="button" hidden>新建同步文件</button>
+        <button id="syncNow" type="button" hidden>立即同步</button>
+        <button id="unbindFile" type="button" hidden>解除绑定</button>
+        <button id="importGroups" type="button">导入 JSON</button>
+        <button id="exportGroups" type="button">导出 JSON</button>
+      </div>
+      <small id="syncStatus">分组自动通过浏览器账号同步；可绑定本地 JSON 文件或导入导出，用于跨浏览器备份与合并。</small>
+    </section>
+
     <script src="defaults.js"></script>
+    <script src="groups-store.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

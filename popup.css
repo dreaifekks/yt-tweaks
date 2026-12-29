@@ -103,3 +103,43 @@ textarea {
   margin: 0;
   accent-color: var(--accent);
 }
+
+.sync-summary {
+  margin-bottom: 6px;
+}
+
+.sync-file {
+  margin-bottom: 6px;
+  color: var(--dim);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.btn-grid button {
+  flex: 1 1 calc(50% - 3px);
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--chip);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.btn-grid button:hover {
+  border-color: var(--dim);
+}
+
+.btn-grid button[hidden] {
+  display: none;
+}

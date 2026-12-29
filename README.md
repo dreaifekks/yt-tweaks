@@ -6,10 +6,12 @@ A small extension for Chrome and Safari that changes a few things on youtube.com
 - **Only videos among the videos.** The home feed and the list beside a video lose their Shorts, games (the "play while you watch" row included), mixes, playlists and albums, and the home feed loses the other shelves it puts between videos, such as breaking news. Each of the four groups has its own switch.
 - **Home videos filtered by words.** A list of words takes videos off the home feed when their title or channel name has one of them, whatever the case. An entry written `/like this/` is a regular expression.
 - **Playback speed at hand.** A button in the player's control bar shows the speed. Turn the wheel over it for faster or slower, click it to switch between 1× and the last other speed. Ctrl + wheel anywhere over the video does the same, and so do the `]` and `[` keys. The step and the lowest and highest speed are settings.
+- **Two-level channel groups and sidebar filtering.** Organize channels into groups and optional subgroups right from the watch page, channel headers, or `/feed/channels`. The left sidebar lists your group tree with inline create, rename, reorder, collapse, and delete controls. Picking a group or subgroup filters the home or subscriptions feed in real time and shows a top bar with quick subgroup pills and a channel drawer.
+- **Dual-layer group sync.** Groups mirror automatically across your browser profile through sharded `chrome.storage.sync` with last-write-wins merge and tombstones. For cross-browser backups or syncing via a cloud folder, the popup supports one-click JSON import/export and (in Chromium) binding a local `yt-tweaks-groups.json` file handle for two-way sync.
 
-The settings are behind the toolbar icon. A change applies to open YouTube tabs at once, without a reload.
+The settings and sync controls are behind the toolbar icon. Changes apply to open YouTube tabs at once, without a reload.
 
-The extension reads and stores nothing but its own settings, and sends nothing anywhere.
+The extension reads and stores nothing but its own settings and channel groups, and sends nothing to any external server.
 
 ## Install
 
@@ -49,11 +51,13 @@ Pushing a tag `v<version>`, matching `manifest.json`, builds the zip and the dmg
 |---|---|
 | `defaults.js` | The settings and their starting values |
 | `settings.js` | Copies the settings from storage onto `<html>` as `data-ytt-*` attributes |
-| `content.css` | What's hidden, keyed on those attributes, and the speed button's look |
+| `content.css` | What's hidden, keyed on those attributes, the speed button, and channel group styles |
 | `filter.js` | The word list for the home feed |
+| `groups-store.js` | Two-level group model, sharded `storage.sync`, LWW merge, and JSON/file sync |
+| `groups.js` | Channel assign button/popover, left-sidebar group tree, and feed filter bar |
 | `grid.js` | The count of videos per row, inside YouTube's own grid code |
 | `speed.js` | The speed button, wheel and keys |
-| `popup.*` | The settings behind the toolbar icon |
+| `popup.*` | The settings and sync controls behind the toolbar icon |
 
 `grid.js` and `speed.js` run in the page's own world, because they call YouTube's code: the grid's `refreshGridLayout` and the player's `setPlaybackRate`. Both, and the element names in `content.css`, were checked against YouTube on 2026-11-11. When YouTube changes them, `npm run live` is the quickest way to see what broke.
 

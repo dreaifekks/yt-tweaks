@@ -53,6 +53,10 @@ ${lockup("video", "/watch?v=r1")}${lockup("mix", "/watch?v=r2&list=RDr2&start_ra
 ${lockup("video", "/watch?v=r3")}
 </div></ytd-item-section-renderer></ytd-watch-next-secondary-results-renderer>
 <div id="movie_player" class="html5-video-player"><video></video><div class="ytp-right-controls"><div class="ytp-right-controls-left"><button class="ytp-button ytp-settings-button">⚙</button></div></div></div>
+<ytd-guide-renderer><div id="sections">
+<ytd-guide-section-renderer class="primary-section"><a href="/">首页</a></ytd-guide-section-renderer>
+<ytd-guide-section-renderer class="subs-section"><a href="/feed/subscriptions">订阅内容</a><a href="/feed/channels">全部订阅</a></ytd-guide-section-renderer>
+</div></ytd-guide-renderer>
 <script>
 // The grid, as YouTube's works: a count of its own from the width, stored and laid out again
 // only when it differs from the one it has. It says whether the count changed.
@@ -83,9 +87,138 @@ player.addEventListener("wheel", (e) => e.stopPropagation(), true);
 dispatchEvent(new Event("yt-navigate-finish"));
 </script></body></html>`;
 
+const GUIDE_HTML = `<ytd-guide-renderer><div id="sections">
+<ytd-guide-section-renderer class="primary-section"><a href="/">首页</a></ytd-guide-section-renderer>
+<ytd-guide-section-renderer class="subs-section"><a href="/feed/subscriptions">订阅内容</a><a href="/feed/channels">全部订阅</a></ytd-guide-section-renderer>
+</div></ytd-guide-renderer>`;
+
+const WATCH_PAGE = `<!doctype html><html><head><style>
+body{margin:0;font-family:sans-serif}
+ytd-app{display:block;--yt-spec-menu-background:#fff;--yt-spec-badge-chip-background:rgba(0,0,0,0.05);--yt-spec-text-primary:#0f0f0f}
+#owner{display:flex;align-items:center;gap:8px;padding:12px}
+</style></head><body><ytd-app>
+${GUIDE_HTML}
+<ytd-watch-flexy><ytd-watch-metadata><div id="owner">
+  <ytd-video-owner-renderer>
+    <yt-img-shadow><img src="https://example.com/c1.jpg" /></yt-img-shadow>
+    <ytd-channel-name><a href="/@c1">Channel 1</a></ytd-channel-name>
+  </ytd-video-owner-renderer>
+  <div id="subscribe-button"><button type="button">订阅</button></div>
+</div></ytd-watch-metadata></ytd-watch-flexy>
+<script>
+window.switchWatchAuthor = (href, name, avatar) => {
+  const a = document.querySelector("#owner ytd-channel-name a");
+  a.setAttribute("href", href);
+  a.textContent = name;
+  document.querySelector("#owner img").setAttribute("src", avatar);
+  dispatchEvent(new Event("yt-navigate-finish"));
+};
+dispatchEvent(new Event("yt-navigate-finish"));
+</script></ytd-app></body></html>`;
+
+const CHANNEL_PAGE = `<!doctype html><html><head><style>
+body{margin:0;font-family:sans-serif}
+ytd-app{display:block;--yt-spec-menu-background:rgba(0,0,0,0)}
+yt-flexible-actions-view-model{display:flex;align-items:center;gap:8px}
+</style></head><body><ytd-app>
+${GUIDE_HTML}
+<ytd-browse page-subtype="channels" hidden>
+  <yt-page-header-view-model>
+    <h1>Stale Hidden Channel</h1>
+    <yt-content-metadata-view-model>@stale • 100 subscribers</yt-content-metadata-view-model>
+    <yt-flexible-actions-view-model><div class="ytFlexibleActionsViewModelAction"><button>订阅</button></div></yt-flexible-actions-view-model>
+  </yt-page-header-view-model>
+</ytd-browse>
+<ytd-browse page-subtype="channels">
+  <yt-page-header-view-model>
+    <img src="https://example.com/c1-hq.jpg" />
+    <h1>Channel 1 Official</h1>
+    <yt-content-metadata-view-model>contact@example.com • @C1 • 10万位订阅者</yt-content-metadata-view-model>
+    <yt-flexible-actions-view-model><div class="ytFlexibleActionsViewModelAction"><button>订阅</button></div></yt-flexible-actions-view-model>
+  </yt-page-header-view-model>
+  <div class="lower-shelf">
+    <a href="/channel/UCOTHERCHANNEL999999999999">Unrelated Featured Channel</a>
+    <div id="subscribe-button"><button>Decoy</button></div>
+  </div>
+</ytd-browse>
+<script>dispatchEvent(new Event("yt-navigate-finish"));</script></ytd-app></body></html>`;
+
+const HANDLE_CHANNEL_PAGE = `<!doctype html><html><head><style>
+body{margin:0;font-family:sans-serif}
+ytd-app{display:block;--yt-spec-menu-background:rgba(0,0,0,0)}
+yt-flexible-actions-view-model{display:flex;align-items:center;gap:8px}
+</style></head><body><ytd-app>
+${GUIDE_HTML}
+<ytd-browse page-subtype="channels">
+  <yt-page-header-view-model>
+    <h1>Alice Channel</h1>
+    <yt-content-metadata-view-model>@Alice • 5万位订阅者</yt-content-metadata-view-model>
+    <yt-flexible-actions-view-model><div class="ytFlexibleActionsViewModelAction"><button>订阅</button></div></yt-flexible-actions-view-model>
+  </yt-page-header-view-model>
+  <div class="featured-below"><a href="/channel/UCOTHERCHANNEL999999999999">Other Channel</a></div>
+</ytd-browse>
+<script>dispatchEvent(new Event("yt-navigate-finish"));</script></ytd-app></body></html>`;
+
+const CHANNELS_LIST_PAGE = `<!doctype html><html><head><style>
+body{margin:0;font-family:sans-serif}
+ytd-channel-renderer{display:flex;align-items:center;justify-content:space-between;padding:8px}
+#buttons{display:flex;align-items:center;gap:8px}
+</style></head><body><ytd-app>
+${GUIDE_HTML}
+<ytd-browse>
+  <ytd-channel-renderer id="row-c1">
+    <div id="avatar"><img src="https://example.com/c1.jpg" /></div>
+    <a id="main-link" href="/@c1/videos"><ytd-channel-name><span id="text">Channel 1</span></ytd-channel-name></a>
+    <div id="buttons"><div id="subscribe-button"><button>已订阅</button></div></div>
+  </ytd-channel-renderer>
+  <ytd-channel-renderer id="row-c2">
+    <div id="avatar"><img src="https://example.com/c2.jpg" /></div>
+    <a id="main-link" href="/@c2"><ytd-channel-name><span id="text">Channel 2</span></ytd-channel-name></a>
+    <div id="buttons"><div id="subscribe-button"><button>已订阅</button></div></div>
+  </ytd-channel-renderer>
+  <ytd-channel-renderer id="row-c3">
+    <div id="avatar"><img src="https://example.com/c3.jpg" /></div>
+    <a id="main-link" href="/@c3"><ytd-channel-name><span id="text">Channel 3</span></ytd-channel-name></a>
+    <div id="buttons"><div id="subscribe-button"><button>已订阅</button></div></div>
+  </ytd-channel-renderer>
+</ytd-browse>
+<script>dispatchEvent(new Event("yt-navigate-finish"));</script></ytd-app></body></html>`;
+
+const SUBS_PAGE = `<!doctype html><html><head><style>
+body{margin:0;font-family:sans-serif}
+ytd-rich-grid-renderer{display:block}
+#contents{display:flex;flex-wrap:wrap;gap:8px}
+ytd-rich-item-renderer{display:block;width:200px;height:40px}
+ytd-rich-section-renderer,ytd-continuation-item-renderer{display:block;width:100%;height:24px}
+</style></head><body><ytd-app>
+${GUIDE_HTML}
+<ytd-browse page-subtype="subscriptions"><ytd-rich-grid-renderer><div id="contents">
+  <ytd-rich-item-renderer class="video" id="s1"><a href="/watch?v=s1">v</a><h3>Sub Video 1</h3><a href="/@c1">Channel 1</a></ytd-rich-item-renderer>
+  <ytd-rich-item-renderer class="video" id="s1-uc"><a href="/watch?v=s1b">v</a><h3>Sub Video 1 UC</h3><a href="/channel/UC12345678901234567890ab">Channel 1</a></ytd-rich-item-renderer>
+  <ytd-rich-item-renderer class="video" id="s2"><a href="/watch?v=s2">v</a><h3>Sub Video 2</h3><a href="/@c2">Channel 2</a></ytd-rich-item-renderer>
+  <ytd-rich-item-renderer class="video" id="s3"><a href="/watch?v=s3">v</a><h3>Sub Video 3</h3><a href="/@c3">Channel 3</a></ytd-rich-item-renderer>
+  <ytd-rich-item-renderer class="video" id="s4"><a href="/watch?v=s4">v</a><h3>Sub Video 4</h3><a href="/@c4">Channel 4</a></ytd-rich-item-renderer>
+  <ytd-rich-section-renderer class="promo-shelf"><a href="/shorts/x">promo</a></ytd-rich-section-renderer>
+  <ytd-continuation-item-renderer id="cont-sentinel">load more</ytd-continuation-item-renderer>
+</div></ytd-rich-grid-renderer></ytd-browse>
+<script>dispatchEvent(new Event("yt-navigate-finish"));</script></ytd-app></body></html>`;
+
 const server = https.createServer({ key: fs.readFileSync(dir + "/k.pem"), cert: fs.readFileSync(dir + "/c.pem") }, (req, res) => {
-  if (req.url === "/favicon.ico") return res.writeHead(204).end();
-  res.writeHead(200, { "content-type": "text/html;charset=utf-8" }).end(PAGE);
+  const pathname = new URL(req.url, "https://www.youtube.com").pathname;
+  if (pathname === "/favicon.ico") return res.writeHead(204).end();
+  const html =
+    pathname === "/watch"
+      ? WATCH_PAGE
+      : pathname.startsWith("/@alice") || pathname.startsWith("/@Alice")
+        ? HANDLE_CHANNEL_PAGE
+        : pathname.startsWith("/channel/") || pathname.startsWith("/@")
+          ? CHANNEL_PAGE
+          : pathname === "/feed/channels"
+            ? CHANNELS_LIST_PAGE
+            : pathname === "/feed/subscriptions"
+              ? SUBS_PAGE
+              : PAGE;
+  res.writeHead(200, { "content-type": "text/html;charset=utf-8" }).end(html);
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 
@@ -253,6 +386,791 @@ check("a speed set elsewhere shows on the button", (await speed()).button === "0
 await popup.reload();
 const stored = await popup.evaluate(() => Object.fromEntries([...document.querySelectorAll("input, select")].map((el) => [el.id, el.type === "checkbox" ? el.checked : el.value])));
 check("the popup opens with the stored settings", JSON.stringify(stored) === JSON.stringify({ cardWidth: "290", maxColumns: "5", hideShorts: true, hideGames: true, hideLists: true, hideShelves: true, speedStep: "0.5", speedMin: "0.25", speedMax: "1.5" }), stored);
+
+// ---- two-level channel groups: watch page assign & popover -----------------------------
+await page.goto("https://www.youtube.com/watch?v=v1");
+await page.waitForSelector("ytd-watch-metadata #owner > .ytt-group-btn");
+check(
+  "watch page mounts .ytt-group-btn right after #subscribe-button showing 分组",
+  await page.evaluate(() => {
+    const sub = document.querySelector("#owner #subscribe-button");
+    const btn = sub?.nextElementSibling;
+    return Boolean(btn?.matches(".ytt-group-btn") && btn.textContent.trim() === "分组");
+  }),
+);
+await page.locator("#owner .ytt-group-btn").click();
+await page.waitForSelector("ytd-app > .ytt-group-menu");
+const menuBg = await page.evaluate(() => getComputedStyle(document.querySelector("ytd-app > .ytt-group-menu")).backgroundColor);
+check("assign popover mounts inside ytd-app with an opaque background", menuBg !== "rgba(0, 0, 0, 0)" && menuBg !== "transparent", menuBg);
+
+await page.locator(".ytt-menu-create-input").fill("科技");
+await page.locator(".ytt-menu-create-input").press("Enter");
+await page.waitForFunction(() => document.querySelector("#owner .ytt-group-btn")?.textContent.trim() === "科技");
+check("creating a group in popover auto-assigns the current channel", true);
+
+await page.locator(".ytt-menu-sub-add").first().click();
+await page.locator(".ytt-menu-inline-input").fill("硬件");
+await page.locator(".ytt-menu-inline-input").press("Enter");
+await page.waitForFunction(() => document.querySelector("#owner .ytt-group-btn")?.textContent.trim() === "科技 +1");
+check("creating a subgroup in popover auto-assigns and updates label to 科技 +1", true);
+
+// Uncheck Level-1 group so channel is assigned only to Level-2 subgroup.
+await page.locator('.ytt-menu-row[data-group-id] input[type="checkbox"]').first().uncheck();
+await page.waitForFunction(() => document.querySelector("#owner .ytt-group-btn")?.textContent.trim() === "科技 / 硬件");
+check("subgroup-only assignment labels button as 科技 / 硬件", true);
+
+await page.keyboard.press("Escape");
+check("Escape closes the assign popover", (await page.locator(".ytt-group-menu").count()) === 0);
+
+// settings.js guard: yttGroups in storage.local must not leak onto <html>.dataset.
+check(
+  "settings.js does not copy yttGroups onto <html>.dataset",
+  await page.evaluate(() => !("yttYttGroups" in document.documentElement.dataset)),
+  await page.evaluate(() => Object.keys(document.documentElement.dataset)),
+);
+
+// SPA author switch updates watch button binding & label.
+await page.evaluate(() => window.switchWatchAuthor("/@c2", "Channel 2", "https://example.com/c2.jpg"));
+await page.waitForFunction(() => document.querySelector("#owner .ytt-group-btn")?.textContent.trim() === "分组");
+check("watch SPA author switch updates assign button to the new channel", await page.evaluate(() => document.querySelector("#owner .ytt-group-btn").dataset.yttChannelKey === "/@c2"));
+
+// ---- channel page modern header + handle/channelId alias deduplication -----------------
+await page.goto("https://www.youtube.com/channel/UC12345678901234567890ab");
+await page.waitForSelector('ytd-browse[page-subtype="channels"]:not([hidden]) yt-flexible-actions-view-model .ytt-group-btn');
+const chHeader = await page.evaluate(() => ({
+  visibleLabel: document.querySelector('ytd-browse[page-subtype="channels"]:not([hidden]) yt-flexible-actions-view-model .ytt-group-btn')?.textContent.trim(),
+  hiddenCount: document.querySelectorAll('ytd-browse[hidden] .ytt-group-btn').length,
+  decoyCount: document.querySelectorAll(".lower-shelf .ytt-group-btn").length,
+}));
+check("channel page injects into visible modern header only and resolves @C1 alias", chHeader.visibleLabel === "科技 / 硬件" && chHeader.hiddenCount === 0 && chHeader.decoyCount === 0, chHeader);
+
+await page.locator('ytd-browse[page-subtype="channels"]:not([hidden]) .ytt-group-btn').click();
+await page.locator(".ytt-menu-create-input").fill("生活");
+await page.locator(".ytt-menu-create-input").press("Enter");
+await page.waitForFunction(() => document.querySelector('ytd-browse[page-subtype="channels"]:not([hidden]) .ytt-group-btn')?.textContent.trim() === "科技 +1");
+const aliasChannels = await popup.evaluate(async () => Object.values((await YTTGroups.getLocal()).channels));
+check(
+  "assigning on /channel/UC... backfills channelId onto existing /@c1 without duplicating",
+  aliasChannels.length === 1 && aliasChannels[0].key === "/@c1" && aliasChannels[0].channelId === "/channel/UC12345678901234567890ab",
+  aliasChannels,
+);
+
+// Verify transparent AND empty --yt-spec-menu-background still yield an opaque menu background,
+// and /@Alice does not bind a lower-page unrelated channel's UC ID.
+await page.goto("https://www.youtube.com/@Alice");
+await page.waitForSelector('ytd-browse[page-subtype="channels"]:not([hidden]) .ytt-group-btn');
+await page.locator('ytd-browse[page-subtype="channels"]:not([hidden]) .ytt-group-btn').click();
+await page.waitForSelector("ytd-app > .ytt-group-menu");
+const transparentTokenBg = await page.evaluate(() => {
+  const menu = document.querySelector("ytd-app > .ytt-group-menu");
+  const transparentBg = getComputedStyle(menu).backgroundColor;
+  document.querySelector("ytd-app").style.setProperty("--yt-spec-menu-background", " ");
+  const emptyBg = getComputedStyle(menu).backgroundColor;
+  return { transparentBg, emptyBg };
+});
+check(
+  "popover stays opaque when --yt-spec-menu-background resolves to rgba(0, 0, 0, 0) or whitespace",
+  transparentTokenBg.transparentBg !== "rgba(0, 0, 0, 0)" && transparentTokenBg.emptyBg !== "rgba(0, 0, 0, 0)",
+  transparentTokenBg,
+);
+await page.locator('.ytt-menu-row[data-group-id] input[type="checkbox"]').first().check();
+await page.waitForFunction(() => document.querySelector('ytd-browse[page-subtype="channels"]:not([hidden]) .ytt-group-btn')?.textContent.trim() === "科技");
+const aliceRec = await popup.evaluate(async () => (await YTTGroups.getLocal()).channels["/@alice"]);
+check("channel page link query stays scoped to header and ignores lower-page UC links", Boolean(aliceRec) && !aliceRec.channelId, aliceRec);
+await page.locator('.ytt-menu-row[data-group-id] input[type="checkbox"]').first().uncheck();
+await page.waitForFunction(() => document.querySelector('ytd-browse[page-subtype="channels"]:not([hidden]) .ytt-group-btn')?.textContent.trim() === "分组");
+await page.keyboard.press("Escape");
+
+// ---- /feed/channels subscription list --------------------------------------------------
+await page.goto("https://www.youtube.com/feed/channels");
+await page.waitForSelector("#row-c3 .ytt-group-btn");
+const rowLabels = await page.evaluate(() => ["#row-c1", "#row-c2", "#row-c3"].map((sel) => document.querySelector(`${sel} .ytt-group-btn`)?.textContent.trim()));
+check("/feed/channels mounts compact assign buttons with current labels", JSON.stringify(rowLabels) === JSON.stringify(["科技 +1", "分组", "分组"]), rowLabels);
+
+await page.locator("#row-c2 .ytt-group-btn").click();
+await page.locator('.ytt-menu-row[data-group-id] input[type="checkbox"]').first().check();
+await page.waitForFunction(() => document.querySelector("#row-c2 .ytt-group-btn")?.textContent.trim() === "科技");
+await page.keyboard.press("Escape");
+
+await page.locator("#row-c3 .ytt-group-btn").click();
+await page.locator('.ytt-menu-row[data-group-id] input[type="checkbox"]').nth(1).check();
+await page.waitForFunction(() => document.querySelector("#row-c3 .ytt-group-btn")?.textContent.trim() === "生活");
+await page.keyboard.press("Escape");
+
+// ---- sidebar tree CRUD, collapse, reorder, rename, delete & navigation -----------------
+await page.goto("https://www.youtube.com/watch?v=v1");
+await page.waitForSelector("#ytt-guide-groups");
+const sidebarPlacement = await page.evaluate(() => {
+  const sections = [...document.querySelectorAll("ytd-guide-renderer #sections > *")];
+  return sections.findIndex((el) => el.id === "ytt-guide-groups") === 1;
+});
+check("sidebar #ytt-guide-groups inserts right before the subscriptions section", sidebarPlacement);
+
+const countsBefore = await page.evaluate(() =>
+  [...document.querySelectorAll("#ytt-guide-groups .ytt-guide-item")].map((el) => ({
+    name: el.querySelector(".ytt-guide-name")?.textContent.trim(),
+    count: el.querySelector(".ytt-guide-count")?.textContent.trim(),
+  })),
+);
+check(
+  "sidebar shows two-level tree with aggregated group and subgroup channel counts",
+  JSON.stringify(countsBefore) === JSON.stringify([{ name: "科技", count: "2" }, { name: "硬件", count: "1" }, { name: "生活", count: "2" }]),
+  countsBefore,
+);
+
+// Collapse persists across reload.
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id] .ytt-guide-chevron').first().click();
+await page.waitForFunction(() => document.querySelectorAll("#ytt-guide-groups .ytt-guide-subitem").length === 0);
+await page.reload();
+await page.waitForSelector("#ytt-guide-groups");
+check("collapsed subgroup state persists across reload", (await page.locator("#ytt-guide-groups .ytt-guide-subitem").count()) === 0);
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id] .ytt-guide-chevron').first().click();
+await page.waitForFunction(() => document.querySelectorAll("#ytt-guide-groups .ytt-guide-subitem").length === 1);
+
+// Sidebar inline create, rename, reorder, and two-click inline delete (no prompt/confirm).
+await page.locator(".ytt-guide-add-btn").click();
+await page.locator(".ytt-guide-create-form input").fill("临时组");
+await page.locator(".ytt-guide-create-form input").press("Enter");
+await page.waitForFunction(() => [...document.querySelectorAll("#ytt-guide-groups .ytt-guide-name")].some((el) => el.textContent === "临时组"));
+
+await page.locator(".ytt-guide-manage-btn").click();
+const tempRow = page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "临时组" });
+await tempRow.locator('button[title="重命名"]').click();
+await page.locator(".ytt-guide-rename-input").fill("音乐");
+await page.locator(".ytt-guide-rename-input").press("Enter");
+await page.waitForFunction(() => [...document.querySelectorAll("#ytt-guide-groups .ytt-guide-name")].some((el) => el.textContent === "音乐"));
+
+const musicRow = page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "音乐" });
+await musicRow.locator('button[title="上移"]').click();
+await page.waitForFunction(() => [...document.querySelectorAll('#ytt-guide-groups .ytt-guide-item[data-group-id] .ytt-guide-name')].map((el) => el.textContent).join() === "科技,音乐,生活");
+check("sidebar manage mode supports inline create, rename, and reorder", true);
+
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "音乐" }).locator(".ytt-op-danger").click();
+await page.waitForFunction(() => document.querySelector(".ytt-danger-confirm")?.textContent === "确认?");
+await page.locator(".ytt-danger-confirm").click();
+await page.waitForFunction(() => ![...document.querySelectorAll("#ytt-guide-groups .ytt-guide-name")].some((el) => el.textContent === "音乐"));
+check("two-click inline delete removes group without blocking confirm dialog", true);
+await page.locator(".ytt-guide-manage-btn").click();
+
+// Clicking a group on /watch navigates to /feed/subscriptions while retaining active filter.
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "科技" }).locator(".ytt-guide-main").click();
+await page.waitForURL(/\/feed\/subscriptions/);
+await page.waitForSelector(".ytt-filter-bar");
+
+// ---- subscriptions feed filtering, filter bar, pills, drawer, continuation -------------
+const visibleSubs = () =>
+  page.evaluate(() => [...document.querySelectorAll('ytd-browse[page-subtype="subscriptions"] .video')].filter((el) => getComputedStyle(el).display !== "none").map((el) => el.id));
+check(
+  "clicking sidebar group on /watch navigates to subscriptions and filters matching channels (including UC alias)",
+  (await visibleSubs()).join() === "s1,s1-uc,s2",
+  await visibleSubs(),
+);
+const shelfAndCont = await page.evaluate(() => ({
+  promoHidden: document.querySelector(".promo-shelf")?.hasAttribute("data-ytt-group-hidden"),
+  contVisible: getComputedStyle(document.getElementById("cont-sentinel")).display !== "none" && !document.getElementById("cont-sentinel").hasAttribute("data-ytt-group-hidden"),
+}));
+check("group filtering hides non-continuation shelves while preserving continuation item", shelfAndCont.promoHidden && shelfAndCont.contVisible, shelfAndCont);
+
+await page.locator(".ytt-filter-pill", { hasText: "硬件" }).click();
+await page.waitForFunction(() => [...document.querySelectorAll('ytd-browse[page-subtype="subscriptions"] .video')].filter((el) => getComputedStyle(el).display !== "none").length === 2);
+check("subgroup filter pill narrows feed to subgroup channels only", (await visibleSubs()).join() === "s1,s1-uc", await visibleSubs());
+
+await page.locator(".ytt-filter-pill", { hasText: "全部" }).click();
+await page.waitForFunction(() => [...document.querySelectorAll('ytd-browse[page-subtype="subscriptions"] .video')].filter((el) => getComputedStyle(el).display !== "none").length === 3);
+
+// Dynamically inserted card gets filtered immediately by MutationObserver.
+await page.evaluate(() => {
+  const c = document.querySelector('ytd-browse[page-subtype="subscriptions"] #contents');
+  c.insertAdjacentHTML("beforeend", '<ytd-rich-item-renderer class="video" id="s-late"><a href="/watch?v=sl">v</a><h3>Late</h3><a href="/@c9">Channel 9</a></ytd-rich-item-renderer>');
+});
+await page.waitForFunction(() => document.getElementById("s-late")?.hasAttribute("data-ytt-group-hidden"));
+check("dynamically inserted feed cards are filtered in real time", true);
+
+// Channel drawer & removing a channel from group.
+await page.locator('[data-ytt-action="toggle-channels"]').click();
+await page.waitForSelector(".ytt-filter-channels .ytt-channel-chip");
+const chipLinks = await page.evaluate(() => [...document.querySelectorAll(".ytt-channel-chip-link")].map((a) => a.getAttribute("href")).sort());
+check("channel drawer lists clickable channel links for the active group", JSON.stringify(chipLinks) === JSON.stringify(["/@c1", "/@c2"]), chipLinks);
+await page.locator('.ytt-channel-chip[data-channel-key="/@c2"] .ytt-channel-chip-remove').click();
+await page.waitForFunction(() => document.getElementById("s2")?.hasAttribute("data-ytt-group-hidden"));
+check("removing a channel in the filter bar updates the feed immediately", (await visibleSubs()).join() === "s1,s1-uc", await visibleSubs());
+
+await page.locator('[data-ytt-action="clear-filter"]').click();
+await page.waitForFunction(() => document.querySelectorAll("[data-ytt-group-hidden]").length === 0 && !document.querySelector(".ytt-filter-bar"));
+check("clearing filter restores all videos and removes filter bar", (await visibleSubs()).length === 6);
+
+// ---- home feed filtering & coexistence with filter.js / grid.js / speed.js -------------
+await page.goto("https://www.youtube.com/");
+await page.waitForSelector("#ytt-guide-groups");
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "科技" }).locator(".ytt-guide-main").click();
+await page.waitForSelector(".ytt-filter-bar");
+const metaBeforeBlock = await page.locator(".ytt-filter-bar-meta").textContent();
+await popup.fill("#blockWords", "Title 1 of");
+await page.waitForFunction(() => document.getElementById("v1")?.hasAttribute("data-ytt-blocked") && document.querySelector(".ytt-filter-bar-meta")?.textContent.includes("显示 0 个视频"));
+const coexist = await page.evaluate(() => ({
+  v1Blocked: document.getElementById("v1").hasAttribute("data-ytt-blocked"),
+  v1GroupHidden: document.getElementById("v1").hasAttribute("data-ytt-group-hidden"),
+  v2Blocked: document.getElementById("v2").hasAttribute("data-ytt-blocked"),
+  v2GroupHidden: document.getElementById("v2").hasAttribute("data-ytt-group-hidden"),
+  speedBtn: document.querySelector(".ytt-speed")?.textContent,
+  metaAfterBlock: document.querySelector(".ytt-filter-bar-meta")?.textContent,
+}));
+check(
+  "home group filtering uses [data-ytt-group-hidden] without interfering with [data-ytt-blocked] or speed.js, and updates visible count when blockWords changes",
+  metaBeforeBlock.includes("显示 1 个视频") && coexist.v1Blocked && !coexist.v1GroupHidden && !coexist.v2Blocked && coexist.v2GroupHidden && coexist.speedBtn === "1×" && coexist.metaAfterBlock.includes("显示 0 个视频"),
+  { metaBeforeBlock, ...coexist },
+);
+await page.locator('[data-ytt-action="clear-filter"]').click();
+await page.waitForFunction(() => document.querySelectorAll("[data-ytt-group-hidden]").length === 0);
+check("clearing home group filter keeps [data-ytt-blocked] intact", await page.evaluate(() => document.getElementById("v1").hasAttribute("data-ytt-blocked")));
+await popup.fill("#blockWords", "");
+await page.waitForTimeout(700);
+
+// ---- >8KB CJK multi-shard chrome.storage.sync round-trip & LWW tombstone merge ---------
+const syncResult = await popup.evaluate(async () => {
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  await chrome.storage.sync.clear();
+
+  // Build >10KB UTF-8 CJK + emoji surrogate-pair payload.
+  const groups = [];
+  const channels = {};
+  const ts = Date.now();
+  for (let i = 0; i < 12; i++) {
+    const gid = `g_cjk_${i}`;
+    const sid = `s_cjk_${i}`;
+    groups.push({ id: gid, name: `中文科技频道分组_${i}_🚀`, order: i, collapsed: false, updatedAt: ts, subgroups: [{ id: sid, name: `硬件与评测子组_${i}_🎬`, order: 0, updatedAt: ts }] });
+    for (let j = 0; j < 10; j++) {
+      const key = `/@中文频道_${i}_${j}`;
+      channels[key] = {
+        key,
+        name: `这是一个非常长的中文测试频道名称_${i}_${j}_🎧🔥`,
+        avatar: `https://yt3.ggpht.com/avatar_${i}_${j}.jpg`,
+        memberships: [j % 2 === 0 ? gid : sid],
+        updatedAt: ts,
+      };
+    }
+  }
+  await YTTGroups.importJson({ version: 1, updatedAt: ts, groups, channels, tombstones: {} });
+  await YTTGroups.flushSync();
+
+  const rawSync = await chrome.storage.sync.get(null);
+  const enc = new TextEncoder();
+  const meta = rawSync[YTTGroups.SYNC_META_KEY];
+  const shardBytes = [];
+  let hasLoneSurrogate = false;
+  for (let i = 0; i < meta.n; i++) {
+    const k = `${YTTGroups.SYNC_CHUNK_PREFIX}${i}`;
+    const v = rawSync[k];
+    shardBytes.push(enc.encode(k + JSON.stringify(v)).length);
+    for (let p = 0; p < v.length; p++) {
+      const c = v.charCodeAt(p);
+      if (c >= 0xd800 && c <= 0xdbff) {
+        const next = v.charCodeAt(p + 1);
+        if (!(next >= 0xdc00 && next <= 0xdfff)) hasLoneSurrogate = true;
+        else p++;
+      } else if (c >= 0xdc00 && c <= 0xdfff) {
+        hasLoneSurrogate = true;
+      }
+    }
+  }
+
+  // Clear local copy and verify lossless multi-shard recovery from chrome.storage.sync.
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  const restored = await YTTGroups.load();
+
+  // Shrink state by deleting groups and verify stale trailing shards are deleted from chrome.storage.sync.
+  for (const g of restored.groups) await YTTGroups.deleteGroup(g.id);
+  const { group: smallGroup } = await YTTGroups.createGroup("精简组");
+  await YTTGroups.flushSync();
+  const afterShrink = await chrome.storage.sync.get(null);
+  const shrinkMeta = afterShrink[YTTGroups.SYNC_META_KEY];
+  const staleLeft = Object.keys(afterShrink).filter((k) => /^ytt_g_\d+$/.test(k) && Number(k.slice(YTTGroups.SYNC_CHUNK_PREFIX.length)) >= shrinkMeta.n);
+
+  // Verify >72KB payload strips avatars in storage.sync shards while staying <=7500B/item.
+  const hugeChannels = {};
+  for (let i = 0; i < 420; i++) {
+    hugeChannels[`/@ch_${i}`] = {
+      key: `/@ch_${i}`,
+      name: `Channel Name ${i}`,
+      avatar: `https://yt3.ggpht.com/${"a".repeat(140)}_${i}.jpg`,
+      memberships: [smallGroup.id],
+      updatedAt: ts,
+    };
+  }
+  const hugeEncoded = YTTGroups.encodeSyncShards({ version: 1, updatedAt: ts, groups: [smallGroup], channels: hugeChannels, tombstones: {} });
+  const maxHugeShard = Math.max(...hugeEncoded.chunks.map(([k, v]) => enc.encode(k + JSON.stringify(v)).length));
+
+  // Verify deterministic commutative LWW merge (including equal-timestamp different-name tie-break),
+  // tombstone non-resurrection, and avatar backfill.
+  const devA = {
+    version: 1,
+    updatedAt: 200,
+    groups: [{ id: "g_keep", name: "Keep A", order: 0, collapsed: false, updatedAt: 200, subgroups: [] }],
+    channels: {
+      "/@c1": { key: "/@c1", name: "C1 New", memberships: ["g_keep"], updatedAt: 200 },
+      "/@tie": { key: "/@tie", name: "Alpha Name", memberships: ["g_keep"], updatedAt: 180 },
+    },
+    tombstones: { g_del: 200, "/@c_del": 200 },
+  };
+  const devB = {
+    version: 1,
+    updatedAt: 150,
+    groups: [
+      { id: "g_keep", name: "Keep Old", order: 0, collapsed: false, updatedAt: 100, subgroups: [] },
+      { id: "g_del", name: "Deleted Group", order: 1, collapsed: false, updatedAt: 100, subgroups: [] },
+      { id: "g_new_b", name: "New From B", order: 2, collapsed: false, updatedAt: 150, subgroups: [] },
+    ],
+    channels: {
+      "/@c1": { key: "/@c1", name: "C1 Old", avatar: "https://example.com/c1.jpg", memberships: ["g_keep"], updatedAt: 100 },
+      "/@tie": { key: "/@tie", name: "Zeta Name", memberships: ["g_keep"], updatedAt: 180 },
+      "/@c_del": { key: "/@c_del", name: "Deleted Channel", memberships: ["g_keep"], updatedAt: 100 },
+    },
+    tombstones: {},
+  };
+  const ab = YTTGroups.mergeStates(devA, devB);
+  const ba = YTTGroups.mergeStates(devB, devA);
+
+  return {
+    shardCount: meta.n,
+    maxShardBytes: Math.max(...shardBytes),
+    hasLoneSurrogate,
+    restoredGroups: restored.groups.length,
+    restoredChannels: Object.keys(restored.channels).length,
+    restoredEmojiOk: restored.groups[0]?.name.includes("🚀") && restored.channels["/@中文频道_0_0"]?.name.includes("🎧🔥"),
+    staleLeft,
+    hugeStripped: hugeEncoded.strippedAvatars,
+    maxHugeShard,
+    commutative: JSON.stringify(ab) === JSON.stringify(ba),
+    mergeGroupIds: ab.groups.map((g) => g.id),
+    mergeChannels: Object.keys(ab.channels).sort(),
+    avatarBackfilled: ab.channels["/@c1"]?.avatar === "https://example.com/c1.jpg" && ab.channels["/@c1"]?.name === "C1 New",
+  };
+});
+check("CJK + emoji >8KB payload splits into multiple <=7500B UTF-8 shards with no broken surrogates", syncResult.shardCount >= 2 && syncResult.maxShardBytes <= 7500 && !syncResult.hasLoneSurrogate, syncResult);
+check("multi-shard chrome.storage.sync restores full state after clearing local storage", syncResult.restoredGroups === 12 && syncResult.restoredChannels === 120 && syncResult.restoredEmojiOk, syncResult);
+check("shrinking state cleans up trailing stale sync shards", syncResult.staleLeft.length === 0, syncResult.staleLeft);
+check(">72KB payload strips avatars for storage.sync while respecting per-item byte cap", syncResult.hugeStripped && syncResult.maxHugeShard <= 7500, { hugeStripped: syncResult.hugeStripped, maxHugeShard: syncResult.maxHugeShard });
+check("LWW merge is commutative (including equal-ts name tie-break), honors tombstones, and backfills missing avatars", syncResult.commutative && syncResult.mergeGroupIds.join() === "g_keep,g_new_b" && syncResult.mergeChannels.join() === "/@c1,/@tie" && syncResult.avatarBackfilled, syncResult);
+
+// ---- regression checks for sync loop, partial shards, concurrency, large group delete, 800 channels ----
+const popup2 = await ctx.newPage();
+await popup2.goto(`chrome-extension://${id}/popup.html`);
+
+// 1) Cross-tab stripped-avatar AND multi-alias (/c/author + @handle + UC ID) stability:
+// 420 channels across two open pages must not lose aliases or trigger a sync write loop.
+const loopRes = await popup.evaluate(async () => {
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  await chrome.storage.sync.clear();
+  const ts = Date.now();
+  const channels = {
+    "/c/author": {
+      key: "/c/author",
+      handle: "/@author",
+      channelId: "/channel/UC12345678901234567890zz",
+      name: "Custom URL Author",
+      avatar: "https://yt3.ggpht.com/author.jpg",
+      memberships: ["g_loop"],
+      updatedAt: ts,
+    },
+  };
+  for (let i = 0; i < 420; i++) {
+    channels[`/@loop_${i}`] = {
+      key: `/@loop_${i}`,
+      name: `频道_${i}`,
+      avatar: `https://yt3.ggpht.com/${"a".repeat(140)}_${i}.jpg`,
+      memberships: ["g_loop"],
+      updatedAt: ts,
+    };
+  }
+  await YTTGroups.importJson({ version: 1, updatedAt: ts, groups: [{ id: "g_loop", name: "循环测试", order: 0, collapsed: false, updatedAt: ts, subgroups: [] }], channels, tombstones: {} });
+  await YTTGroups.flushSync();
+  await new Promise((r) => setTimeout(r, 200));
+  let metaWrites = 0;
+  const onChange = (changes, area) => {
+    if (area === "sync" && YTTGroups.SYNC_META_KEY in changes) metaWrites++;
+  };
+  chrome.storage.onChanged.addListener(onChange);
+  await new Promise((r) => setTimeout(r, 1200));
+  chrome.storage.onChanged.removeListener(onChange);
+  const remote = await YTTGroups.readSync();
+  const remoteAuthor = remote.status === "ok" ? remote.state.channels["/c/author"] : null;
+  return {
+    metaWrites,
+    preservedHandle: remoteAuthor?.handle === "/@author",
+    preservedCid: remoteAuthor?.channelId === "/channel/UC12345678901234567890zz",
+  };
+});
+check(
+  "stripped-avatar and multi-alias (/c/ + handle + UC ID) sync preserves all aliases without triggering a write loop",
+  loopRes.metaWrites === 0 && loopRes.preservedHandle && loopRes.preservedCid,
+  loopRes,
+);
+
+// 2) Delayed/incomplete sync shards must not be overwritten EVEN WHEN a local edit occurs mid-flight,
+// and both the local edit and the 220 remote channels converge once remaining chunks arrive.
+const partialRes = await popup.evaluate(async () => {
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  await chrome.storage.sync.clear();
+  const { group: oldG } = await YTTGroups.createGroup("旧本地组");
+  await YTTGroups.flushSync();
+
+  const ts = Date.now() + 5000;
+  const remoteChannels = {};
+  for (let i = 0; i < 220; i++) {
+    remoteChannels[`/@rem_${i}`] = { key: `/@rem_${i}`, name: `远端测试频道名称_${i}_🚀`, memberships: ["g_rem"], updatedAt: ts };
+  }
+  const remoteState = {
+    version: 1,
+    updatedAt: ts,
+    groups: [
+      { id: oldG.id, name: oldG.name, order: 0, collapsed: false, updatedAt: oldG.updatedAt, subgroups: [] },
+      { id: "g_rem", name: "远端大组", order: 1, collapsed: false, updatedAt: ts, subgroups: [] },
+    ],
+    channels: remoteChannels,
+    tombstones: {},
+  };
+  const encoded = YTTGroups.encodeSyncShards(remoteState);
+  const remoteMeta = { ...encoded.meta, w: "w_remote_device" };
+  // Deliver only meta + first chunk first (remaining shards delayed).
+  await chrome.storage.sync.set({ [YTTGroups.SYNC_META_KEY]: remoteMeta, [encoded.chunks[0][0]]: encoded.chunks[0][1] });
+  const midRead = await YTTGroups.readSync();
+  // Make a local edit while remote sync is incomplete!
+  await YTTGroups.createGroup("途中本地新组");
+  await YTTGroups.flushSync();
+  await new Promise((r) => setTimeout(r, 120));
+  const metaStillRemote = (await chrome.storage.sync.get(YTTGroups.SYNC_META_KEY))[YTTGroups.SYNC_META_KEY];
+
+  // Deliver the remaining delayed shards now.
+  const restBatch = {};
+  for (let i = 1; i < encoded.chunks.length; i++) restBatch[encoded.chunks[i][0]] = encoded.chunks[i][1];
+  await chrome.storage.sync.set(restBatch);
+  await new Promise((r) => setTimeout(r, 250));
+  await YTTGroups.flushSync();
+  const afterLocal = await YTTGroups.getLocal();
+  const afterRemote = await YTTGroups.readSync();
+  return {
+    shardCount: encoded.chunks.length,
+    midStatus: midRead.status,
+    preservedRemoteMeta: metaStillRemote?.w === "w_remote_device" && metaStillRemote?.n === encoded.chunks.length,
+    restoredCount: Object.keys(afterLocal.channels).length,
+    hasMidFlightLocalGroup: afterLocal.groups.some((g) => g.name === "途中本地新组") && afterRemote.state?.groups.some((g) => g.name === "途中本地新组"),
+  };
+});
+check(
+  "incomplete multi-shard sync is not overwritten by a mid-flight local edit and converges both local edit and 220 remote channels",
+  partialRes.shardCount >= 2 && partialRes.midStatus === "incomplete" && partialRes.preservedRemoteMeta && partialRes.restoredCount === 220 && partialRes.hasMidFlightLocalGroup,
+  partialRes,
+);
+
+// 3) Concurrent writes across two extension pages (5 rounds x 2 pages = 10 groups) AND across
+// content-script + popup origins must lose zero groups.
+await popup.evaluate(async () => {
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  await chrome.storage.sync.clear();
+});
+await popup.waitForTimeout(100);
+await Promise.all([
+  popup.evaluate(async () => {
+    for (let i = 0; i < 5; i++) await YTTGroups.createGroup(`并发A_${i}`);
+    await YTTGroups.flushSync();
+  }),
+  popup2.evaluate(async () => {
+    for (let i = 0; i < 5; i++) await YTTGroups.createGroup(`并发B_${i}`);
+    await YTTGroups.flushSync();
+  }),
+]);
+await page.locator(".ytt-guide-add-btn").click();
+await page.locator(".ytt-guide-create-form input").fill("跨源页面组");
+await Promise.all([
+  page.locator(".ytt-guide-create-form input").press("Enter"),
+  popup.evaluate(async () => {
+    await YTTGroups.createGroup("跨源弹窗组");
+    await YTTGroups.flushSync();
+  }),
+]);
+await popup.waitForTimeout(400);
+const concurrentRes = await popup.evaluate(async () => {
+  await YTTGroups.flushSync();
+  const local = await YTTGroups.getLocal();
+  const remote = await YTTGroups.readSync();
+  return {
+    localCount: local.groups.length,
+    syncCount: remote.status === "ok" ? remote.state.groups.length : -1,
+    hasBothCrossOrigin: local.groups.some((g) => g.name === "跨源页面组") && local.groups.some((g) => g.name === "跨源弹窗组"),
+  };
+});
+check("concurrent group creation across two extension pages and cross-origin page+popup converges with zero lost writes", concurrentRes.localCount === 12 && concurrentRes.syncCount === 12 && concurrentRes.hasBothCrossOrigin, concurrentRes);
+await popup2.close();
+
+// 4) Deleting a large group (>300 channels) preserves structural group tombstone, AND migrating a channel
+// A -> B then deleting B tombstones the channel so an earlier snapshot cannot resurrect it into A.
+const bigDelRes = await popup.evaluate(async () => {
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  await chrome.storage.sync.clear();
+  const ts = Date.now();
+  const channels = {};
+  for (let i = 0; i < 305; i++) {
+    channels[`/@big_${i}`] = { key: `/@big_${i}`, name: `大组频道_${i}`, memberships: ["g_big"], updatedAt: ts };
+  }
+  const oldSnap = {
+    version: 1,
+    updatedAt: ts,
+    groups: [{ id: "g_big", name: "超大分组", order: 0, collapsed: false, updatedAt: ts, subgroups: [] }],
+    channels,
+    tombstones: {},
+  };
+  await YTTGroups.importJson(oldSnap);
+  await YTTGroups.deleteGroup("g_big");
+  const afterDel = await YTTGroups.getLocal();
+  const merged = YTTGroups.mergeStates(afterDel, oldSnap);
+
+  // Migrated channel test: initially in A, moved to B and removed from A, then B deleted -> merge initial snapshot.
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  const { group: gA } = await YTTGroups.createGroup("Group A");
+  const { group: gB } = await YTTGroups.createGroup("Group B");
+  await YTTGroups.setChannelMembership({ key: "/@migrated", name: "Migrated" }, gA.id, true);
+  const snapInA = JSON.parse(await YTTGroups.exportJson());
+  await YTTGroups.setChannelMembership({ key: "/@migrated", name: "Migrated" }, gB.id, true);
+  await YTTGroups.setChannelMembership({ key: "/@migrated", name: "Migrated" }, gA.id, false);
+  await YTTGroups.deleteGroup(gB.id);
+  const afterDeleteB = await YTTGroups.getLocal();
+  const mergedMigrated = YTTGroups.mergeStates(afterDeleteB, snapInA);
+
+  return {
+    hasGroupTombstone: Boolean(afterDel.tombstones.g_big),
+    mergedGroups: merged.groups.length,
+    mergedChannels: Object.keys(merged.channels).length,
+    migratedResurrected: Boolean(mergedMigrated.channels["/@migrated"]),
+  };
+});
+check(
+  "deleting a 305-channel group retains structural tombstone and migrated-then-deleted channels do not resurrect into earlier groups",
+  bigDelRes.hasGroupTombstone && bigDelRes.mergedGroups === 0 && bigDelRes.mergedChannels === 0 && !bigDelRes.migratedResurrected,
+  bigDelRes,
+);
+
+// 5) 800 channels (UC ID + handle + short Chinese name + 1 membership) round-trip through real chrome.storage.sync,
+// and oversized quota failure surfaces in storage + popup UI.
+const quota800Res = await popup.evaluate(async () => {
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  await chrome.storage.sync.clear();
+  const ts = Date.now();
+  const groups = Array.from({ length: 10 }, (_, i) => ({
+    id: `g_q_${i}`,
+    name: `分组_${i}`,
+    order: i,
+    collapsed: false,
+    updatedAt: ts,
+    subgroups: [],
+  }));
+  const channels = {};
+  for (let i = 0; i < 800; i++) {
+    const id = `UC${String(i).padStart(22, "0")}`;
+    const key = `/channel/${id}`;
+    channels[key] = {
+      key,
+      channelId: key,
+      handle: `/@ch_handle_${i}`,
+      name: `频道_${i}`,
+      avatar: `https://yt3.ggpht.com/${"x".repeat(120)}_${i}.jpg`,
+      memberships: [`g_q_${i % 10}`],
+      updatedAt: ts + (i % 50),
+    };
+  }
+  await YTTGroups.importJson({ version: 1, updatedAt: ts + 50, groups, channels, tombstones: {} });
+  await YTTGroups.flushSync();
+  const syncErrAfter800 = await YTTGroups.getSyncError();
+  const encoded800 = YTTGroups.encodeSyncShards(await YTTGroups.getLocal());
+
+  // Clear local and restore all 800 channels from real chrome.storage.sync.
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  const restored800 = await YTTGroups.load();
+  const sample = restored800.channels["/channel/UC0000000000000000000799"];
+
+  // Now force a real quota error (>102,400B) and verify error exposure while local stays intact.
+  const hugeChannels = {};
+  for (let i = 0; i < 1900; i++) {
+    const key = `/channel/UC${String(i).padStart(22, "0")}`;
+    hugeChannels[key] = { key, channelId: key, handle: `/@very_long_handle_name_${i}`, name: `超长中文测试频道名称_${i}`, memberships: ["g_q_0"], updatedAt: ts + 100 };
+  }
+  await YTTGroups.importJson({ version: 1, updatedAt: ts + 100, groups: [groups[0]], channels: hugeChannels, tombstones: {} });
+  await YTTGroups.flushSync();
+  const quotaErr = await YTTGroups.getSyncError();
+  const localAfterQuota = Object.keys((await YTTGroups.getLocal()).channels).length;
+
+  return {
+    totalBytes800: encoded800.totalBytes,
+    syncErrAfter800,
+    restored800Count: Object.keys(restored800.channels).length,
+    sampleOk: sample?.handle === "/@ch_handle_799" && sample?.name === "频道_799",
+    quotaErr,
+    localAfterQuota,
+  };
+});
+check("800 channels with UC ID, handle, and Chinese names round-trip cleanly through chrome.storage.sync", quota800Res.syncErrAfter800 === null && quota800Res.totalBytes800 < 102400 && quota800Res.restored800Count === 800 && quota800Res.sampleOk, quota800Res);
+check("exceeding chrome.storage.sync quota preserves local storage and surfaces sync error in popup", Boolean(quota800Res.quotaErr) && quota800Res.localAfterQuota === 1900 && (await popup.locator("#syncStatus").textContent()).includes("浏览器同步失败"), { quotaErr: quota800Res.quotaErr, status: await popup.locator("#syncStatus").textContent() });
+// Reset to small clean state before popup file sync checks.
+await popup.evaluate(async () => {
+  await chrome.storage.local.remove([YTTGroups.LOCAL_KEY, YTTGroups.SYNC_ERROR_KEY]);
+  await chrome.storage.sync.clear();
+});
+
+// ---- popup JSON import/export & mocked FileSystemFileHandle IndexedDB sync -------------
+const importFilePath = path.join(dir, "import-groups.json");
+fs.writeFileSync(
+  importFilePath,
+  JSON.stringify({
+    version: 1,
+    groups: [{ id: "g_imp", name: "导入分组", order: 5, collapsed: false, subgroups: [] }],
+    channels: { "/@imported": { key: "/@imported", name: "Imported Channel", memberships: ["g_imp"] } },
+  }),
+);
+const [chooser] = await Promise.all([popup.waitForEvent("filechooser"), popup.locator("#importGroups").click()]);
+await chooser.setFiles(importFilePath);
+await popup.waitForFunction(() => document.getElementById("syncStatus")?.textContent.includes("已导入并合并"));
+const afterImport = await popup.evaluate(async () => YTTGroups.getLocal());
+check("popup JSON import merges hand-written JSON without updatedAt and updates summary", Boolean(afterImport.channels["/@imported"]) && afterImport.groups.some((g) => g.name === "导入分组"));
+const exportedText = await popup.evaluate(() => YTTGroups.exportJson());
+check("exportJson outputs clean pretty-printed JSON with version 1", JSON.parse(exportedText).version === 1 && JSON.parse(exportedText).channels["/@imported"]?.name === "Imported Channel");
+
+// Importing an oversized JSON via the popup's Import button preserves local data AND retains the sync quota warning.
+const overQuotaPath = path.join(dir, "over-quota.json");
+const overQuotaChannels = {};
+for (let i = 0; i < 1900; i++) {
+  const k = `/channel/UC${String(i).padStart(22, "0")}`;
+  overQuotaChannels[k] = { key: k, channelId: k, handle: `/@over_quota_handle_${i}`, name: `超额导入测试频道_${i}`, memberships: ["g_imp"] };
+}
+fs.writeFileSync(overQuotaPath, JSON.stringify({ version: 1, groups: [{ id: "g_imp", name: "导入分组" }], channels: overQuotaChannels }));
+const [overChooser] = await Promise.all([popup.waitForEvent("filechooser"), popup.locator("#importGroups").click()]);
+await overChooser.setFiles(overQuotaPath);
+await popup.waitForFunction(() => document.getElementById("syncStatus")?.textContent.includes("浏览器同步失败"));
+check("importing oversized JSON via popup button keeps sync failure warning visible", (await popup.locator("#syncStatus").textContent()).includes("浏览器同步失败"));
+await popup.evaluate(async () => {
+  await chrome.storage.local.remove([YTTGroups.LOCAL_KEY, YTTGroups.SYNC_ERROR_KEY]);
+  await chrome.storage.sync.clear();
+  await YTTGroups.importJson({
+    version: 1,
+    groups: [{ id: "g_imp", name: "导入分组", order: 5, collapsed: false, subgroups: [] }],
+    channels: { "/@imported": { key: "/@imported", name: "Imported Channel", memberships: ["g_imp"] } },
+  });
+  await YTTGroups.flushSync();
+});
+
+// Mock FileSystemFileHandle with IndexedDB serialization persistence across popup reload.
+const mockFile = { name: "yt-tweaks-groups.json", content: "", readPerm: "granted", writePerm: "granted" };
+await popup.exposeFunction("__mockFileRead", () => ({ content: mockFile.content, readPerm: mockFile.readPerm, writePerm: mockFile.writePerm }));
+await popup.exposeFunction("__mockFileWrite", (text) => {
+  mockFile.content = text;
+});
+await popup.addInitScript(() => {
+  const makeHandle = (name) => ({
+    name,
+    async queryPermission(desc) {
+      const f = await window.__mockFileRead();
+      return desc?.mode === "readwrite" ? f.writePerm : f.readPerm;
+    },
+    async requestPermission(desc) {
+      const f = await window.__mockFileRead();
+      return desc?.mode === "readwrite" ? f.writePerm : f.readPerm;
+    },
+    async getFile() {
+      const { content } = await window.__mockFileRead();
+      return { lastModified: Date.now(), text: async () => content };
+    },
+    async createWritable() {
+      let buf = "";
+      return {
+        async write(chunk) {
+          buf += String(chunk);
+        },
+        async close() {
+          await window.__mockFileWrite(buf);
+        },
+      };
+    },
+  });
+  globalThis.__yttFilePicker = {
+    async open() {
+      return [makeHandle("yt-tweaks-groups.json")];
+    },
+    async save() {
+      return makeHandle("yt-tweaks-groups.json");
+    },
+    serialize(h) {
+      return { __mockHandle: true, name: h.name };
+    },
+    deserialize(raw) {
+      return raw?.__mockHandle ? makeHandle(raw.name) : raw;
+    },
+  };
+});
+
+// Incompatible non-empty file (including foreign JSON sharing a "groups" array with extra nested fields)
+// must be rejected before binding and never overwritten.
+const foreignJson = JSON.stringify({ groups: [{ name: "team", members: ["Alice", "Bob"] }] });
+mockFile.content = foreignJson;
+await popup.reload();
+await popup.waitForSelector("#bindOpenFile:not([hidden])");
+await popup.locator("#bindOpenFile").click();
+await popup.waitForFunction(() => document.getElementById("syncStatus")?.textContent.includes("绑定失败"));
+check(
+  "binding a foreign JSON file with unrecognized nested fields is rejected without persisting handle or overwriting file",
+  mockFile.content === foreignJson && (await popup.evaluate(() => YTTGroups.getBoundFileInfo())) === null,
+  { status: await popup.locator("#syncStatus").textContent(), intact: mockFile.content === foreignJson },
+);
+
+mockFile.content = "";
+await popup.locator("#bindNewFile").click();
+await popup.waitForSelector("#syncNow:not([hidden])");
+check("binding a new sync file writes current JSON and persists handle in IndexedDB", mockFile.content.includes("导入分组") && (await popup.locator("#syncFileName").textContent()) === "yt-tweaks-groups.json");
+
+// Simulate external edit in the bound file -> auto-pull on popup reload.
+const externalObj = JSON.parse(mockFile.content);
+const extTs = Date.now() + 5000;
+externalObj.updatedAt = extTs;
+externalObj.groups.push({ id: "g_ext", name: "外部同步组", order: 9, collapsed: false, updatedAt: extTs, subgroups: [] });
+mockFile.content = JSON.stringify(externalObj, null, 2);
+
+await popup.reload();
+await popup.waitForFunction(() => document.getElementById("syncStatus")?.textContent.includes("已自动"));
+const afterAutoPull = await popup.evaluate(() => YTTGroups.getLocal());
+check("popup auto-pulls and merges bound file on open when read permission is granted", afterAutoPull.groups.some((g) => g.name === "外部同步组"));
+
+// Readable file with denied write permission must report pending write, never "已是最新".
+await popup.evaluate(() => YTTGroups.createGroup("本地待写回组"));
+mockFile.writePerm = "denied";
+await popup.locator("#syncNow").click();
+await popup.waitForFunction(() => document.getElementById("syncStatus")?.textContent.includes("未获得"));
+const roStatus = await popup.locator("#syncStatus").textContent();
+check("denied write permission reports un-flushed write instead of claiming up-to-date", !roStatus.includes("已是最新") && !mockFile.content.includes("本地待写回组"), roStatus);
+
+// Restore write permission -> manual two-way sync writes back cleanly.
+mockFile.writePerm = "granted";
+await popup.locator("#syncNow").click();
+await popup.waitForFunction(() => document.getElementById("syncStatus")?.textContent.includes("已写回"));
+check("manual sync merges and writes local changes back once write permission is granted", mockFile.content.includes("本地待写回组"));
+
+await popup.locator("#unbindFile").click();
+await popup.waitForSelector("#bindOpenFile:not([hidden])");
+check("unbinding removes the stored handle and restores bind buttons", (await popup.evaluate(() => YTTGroups.getBoundFileInfo())) === null);
+
+// Safari fallback: when File System Access API is absent, file bind controls stay hidden.
+const safariPopup = await ctx.newPage();
+await safariPopup.addInitScript(() => {
+  delete window.showOpenFilePicker;
+  delete window.showSaveFilePicker;
+});
+await safariPopup.goto(`chrome-extension://${id}/popup.html`);
+await safariPopup.waitForSelector("#importGroups");
+const safariUi = await safariPopup.evaluate(() => ({
+  bindOpenHidden: document.getElementById("bindOpenFile").hidden,
+  bindNewHidden: document.getElementById("bindNewFile").hidden,
+  syncNowHidden: document.getElementById("syncNow").hidden,
+  importVisible: !document.getElementById("importGroups").hidden,
+  exportVisible: !document.getElementById("exportGroups").hidden,
+}));
+check("Safari fallback hides file handle bind buttons while keeping JSON import/export", safariUi.bindOpenHidden && safariUi.bindNewHidden && safariUi.syncNowHidden && safariUi.importVisible && safariUi.exportVisible, safariUi);
+await safariPopup.close();
 
 check("no errors on the page", errors.length === 0, errors);
 
