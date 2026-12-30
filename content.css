@@ -37,6 +37,12 @@
   display: none !important;
 }
 
+/* The workspace hides the chip bar, but #frosted-glass keeps its masthead+chip-bar height
+   ("with-chipbar", 112px, fixed) and would cover the workspace header; shrink it to the masthead. */
+ytd-app:has(#ytt-group-workspace) #frosted-glass {
+  height: var(--ytd-masthead-height, 56px) !important;
+}
+
 /* The speed button in the player's control bar (speed.js). */
 .ytp-button.ytt-speed {
   width: auto;
