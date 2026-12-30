@@ -348,9 +348,7 @@ yt-flexible-actions-view-model .ytt-group-btn {
 /* ---- Left sidebar group tree (#ytt-guide-groups) ------------------------------------- */
 
 #ytt-guide-groups {
-  padding: 12px;
-  border-top: 1px solid var(--ytt-line);
-  border-bottom: 1px solid var(--ytt-line);
+  padding: 8px 12px;
   color: var(--ytt-text);
   font-size: 14px;
   line-height: 1.4;
