@@ -99,8 +99,17 @@ ${lockup("video", "/watch?v=r3")}
 ${MOCK_YTCFG_SCRIPT}
 window.__nativeAllClicks = 0;
 window.__nativeMusicClicks = 0;
-document.getElementById("native-chip-all").addEventListener("click", () => { window.__nativeAllClicks++; });
-document.getElementById("native-chip-music").addEventListener("click", () => { window.__nativeMusicClicks++; });
+const setNativeSelectedChip = (activeId) => {
+  for (const chip of document.querySelectorAll("yt-chip-cloud-chip-renderer")) {
+    const on = chip.id === activeId;
+    chip.toggleAttribute("selected", on);
+    chip.classList.toggle("iron-selected", on);
+    chip.querySelector("button")?.setAttribute("aria-selected", String(on));
+    chip.querySelector(".ytChipShapeChip")?.classList.toggle("ytChipShapeActive", on);
+  }
+};
+document.getElementById("native-chip-all").addEventListener("click", () => { window.__nativeAllClicks++; setNativeSelectedChip("native-chip-all"); });
+document.getElementById("native-chip-music").addEventListener("click", () => { window.__nativeMusicClicks++; setNativeSelectedChip("native-chip-music"); });
 // The grid, as YouTube's works: a count of its own from the width, stored and laid out again
 // only when it differs from the one it has. It says whether the count changed.
 class Grid {
@@ -2367,7 +2376,7 @@ check(
   restoreAllCheck,
 );
 
-// Re-open gal, then click native 音乐 -> exits stage immediately AND lets YouTube's native 音乐 click fire!
+// Re-open gal, then click native 音乐 -> exits stage immediately, unmounts chip-bar 高级 slot, AND lets YouTube's native 音乐 click fire!
 await page.locator('.ytt-native-chip[data-ytt-group-id="g_gal"]').click();
 await page.waitForSelector("#ytt-direction-stage .ytt-video-card");
 await page.locator("#native-chip-music button").click();
@@ -2375,11 +2384,40 @@ await page.waitForFunction(() => !document.getElementById("ytt-direction-stage")
 const restoreMusicCheck = await page.evaluate(() => ({
   nativeVisible: document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents')?.hidden === false,
   nativeMusicClicks: window.__nativeMusicClicks,
+  advSlotGone: !document.querySelector(".ytt-chipbar-adv-slot"),
+  musicActiveBg: getComputedStyle(document.querySelector("#native-chip-music .ytChipShapeChip")).backgroundColor,
+  galActive: document.querySelector('.ytt-native-chip[data-ytt-group-id="g_gal"]')?.classList.contains("ytt-active"),
 }));
 check(
-  "clicking another native chip (音乐) closes #ytt-direction-stage and forwards the native click to YouTube",
-  restoreMusicCheck.nativeVisible && restoreMusicCheck.nativeMusicClicks === 1,
+  "clicking another native chip (音乐) closes #ytt-direction-stage, unmounts chip-bar 高级 toggle, and lights only 音乐",
+  restoreMusicCheck.nativeVisible && restoreMusicCheck.nativeMusicClicks === 1 && restoreMusicCheck.advSlotGone && restoreMusicCheck.musicActiveBg === "rgb(15, 15, 15)" && !restoreMusicCheck.galActive,
   restoreMusicCheck,
+);
+
+// Now switch from selected native 音乐 -> group tab gal -> back to already-selected 音乐: NEVER two tabs lit at once!
+await page.locator('.ytt-native-chip[data-ytt-group-id="g_gal"]').click();
+await page.waitForSelector("#ytt-direction-stage .ytt-video-card");
+const fromMusicToGalCheck = await page.evaluate(() => ({
+  musicDimmedAttr: document.getElementById("native-chip-music").hasAttribute("data-ytt-native-dimmed"),
+  musicBgWhileGalActive: getComputedStyle(document.querySelector("#native-chip-music .ytChipShapeChip")).backgroundColor,
+  galBg: getComputedStyle(document.querySelector('.ytt-native-chip[data-ytt-group-id="g_gal"]')).backgroundColor,
+}));
+await page.locator("#native-chip-music button").click();
+await page.waitForFunction(() => !document.getElementById("ytt-direction-stage"));
+const backToMusicCheck = await page.evaluate(() => ({
+  nativeMusicClicks: window.__nativeMusicClicks,
+  musicBgAfterReturn: getComputedStyle(document.querySelector("#native-chip-music .ytChipShapeChip")).backgroundColor,
+  galActive: document.querySelector('.ytt-native-chip[data-ytt-group-id="g_gal"]')?.classList.contains("ytt-active"),
+}));
+check(
+  "switching between a non-All native chip (音乐) and a group chip dims 音乐 while group is open and restores 音乐 in 0ms without dual-active tabs",
+  fromMusicToGalCheck.musicDimmedAttr &&
+    fromMusicToGalCheck.musicBgWhileGalActive !== "rgb(15, 15, 15)" &&
+    fromMusicToGalCheck.galBg === "rgb(15, 15, 15)" &&
+    backToMusicCheck.nativeMusicClicks === 1 &&
+    backToMusicCheck.musicBgAfterReturn === "rgb(15, 15, 15)" &&
+    !backToMusicCheck.galActive,
+  { fromMusicToGalCheck, backToMusicCheck },
 );
 
 // ---- Phase 3 Mind-set 2: Left Sidebar #ytt-group-workspace + Full Management Panel ----
@@ -2669,15 +2707,20 @@ await page.waitForSelector('.ytt-native-chip[data-ytt-group-id="g_gal"]');
 await page.locator('.ytt-native-chip[data-ytt-group-id="g_gal"]').click();
 await page.waitForSelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"]');
 
-// 2) Open #ytt-direction-stage Advanced panel: test sort/time, ratioA=100% skipping B, and minViews/maxViews explore-only filter.
-await page.locator('#ytt-direction-stage [data-ytt-adv-toggle="direction"]').click();
+// 2) Open #ytt-direction-stage Advanced panel via right-pinned chip-bar toggle: test same-row alignment, sort/time, ratioA=100% skipping B, and minViews/maxViews explore-only filter.
+await page.locator('.ytt-chipbar-adv-slot [data-ytt-adv-toggle="direction"]').click();
 await page.waitForSelector("#ytt-direction-stage .ytt-adv-panel");
 check(
-  "direction stage Advanced panel opens right above .ytt-video-grid without adding .ytt-filter-bar or .ytt-ws-chrome",
+  "direction Advanced toggle is pinned on the right side of the top chip bar on the same row as tabs, and expands .ytt-adv-panel above .ytt-video-grid",
   await page.evaluate(() => {
+    const chip = document.querySelector('.ytt-native-chip[data-ytt-group-id="g_gal"]');
+    const advBtn = document.querySelector('.ytt-chipbar-adv-slot [data-ytt-adv-toggle="direction"]');
+    const chipRect = chip?.getBoundingClientRect();
+    const advRect = advBtn?.getBoundingClientRect();
+    const sameRow = Boolean(chipRect && advRect && Math.abs((chipRect.top + chipRect.height / 2) - (advRect.top + advRect.height / 2)) <= 2 && advRect.right > chipRect.right);
     const host = document.querySelector("#ytt-direction-stage .ytt-dir-adv-host");
     const grid = document.querySelector("#ytt-direction-stage .ytt-video-grid");
-    return Boolean(host?.querySelector(".ytt-adv-panel") && host.nextElementSibling === grid && !document.querySelector("#ytt-direction-stage .ytt-filter-bar, #ytt-direction-stage .ytt-ws-chrome"));
+    return Boolean(sameRow && !document.querySelector(".ytt-dir-head") && host?.querySelector(".ytt-adv-panel") && host.nextElementSibling === grid && !document.querySelector("#ytt-direction-stage .ytt-filter-bar, #ytt-direction-stage .ytt-ws-chrome"));
   }),
 );
 
@@ -2870,7 +2913,7 @@ check(
 );
 
 // Unblock channel pill & clear hidden videos in Advanced panel -> restores both in feed!
-await page.locator('#ytt-direction-stage [data-ytt-adv-toggle="direction"]').click();
+await page.locator('.ytt-chipbar-adv-slot [data-ytt-adv-toggle="direction"]').click();
 await page.waitForSelector('#ytt-direction-stage .ytt-blocked-ch-pill[data-channel-key="/@noisy_explore_ch"] .ytt-blocked-ch-remove');
 await page.locator('#ytt-direction-stage .ytt-blocked-ch-pill[data-channel-key="/@noisy_explore_ch"] .ytt-blocked-ch-remove').click();
 await page.waitForFunction(() => document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-channel-key="/@noisy_explore_ch"]').length >= 2);

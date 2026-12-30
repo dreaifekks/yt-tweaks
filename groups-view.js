@@ -289,15 +289,18 @@
 
   const findNativeChipBar = (homeBrowse) => {
     if (!homeBrowse) return null;
-    const polymerBar = homeBrowse.querySelector("ytd-feed-filter-chip-bar-renderer #chips");
+    const fcb = homeBrowse.querySelector("ytd-feed-filter-chip-bar-renderer");
+    const polymerBar = fcb?.querySelector("#chips");
     if (polymerBar) {
       const nativeChips = [...polymerBar.children].filter((c) => c.matches("yt-chip-cloud-chip-renderer"));
-      if (nativeChips.length > 0) return { container: polymerBar, firstChip: nativeChips[0], nativeChips };
+      const pinParent = fcb.querySelector("#chips-content") || fcb;
+      if (nativeChips.length > 0) return { container: polymerBar, firstChip: nativeChips[0], nativeChips, pinParent };
     }
-    const vmBar = homeBrowse.querySelector('chip-bar-view-model [role="tablist"]');
+    const cbvm = homeBrowse.querySelector("chip-bar-view-model");
+    const vmBar = cbvm?.querySelector('[role="tablist"]');
     if (vmBar) {
       const nativeChips = [...vmBar.children].filter((c) => c.matches(".ytChipBarViewModelChipWrapper"));
-      if (nativeChips.length > 0) return { container: vmBar, firstChip: nativeChips[0], nativeChips };
+      if (nativeChips.length > 0) return { container: vmBar, firstChip: nativeChips[0], nativeChips, pinParent: cbvm };
     }
     return null;
   };
@@ -310,10 +313,12 @@
     FeedControls.closeCardMenu();
     if (directionSentinelObs) { directionSentinelObs.disconnect(); directionSentinelObs = null; }
     if (directionStageEl) { directionStageEl.remove(); directionStageEl = null; }
+    for (const slot of document.querySelectorAll(".ytt-chipbar-adv-slot")) slot.remove();
     for (const node of document.querySelectorAll("[data-ytt-hidden-by-direction]")) {
       node.removeAttribute("data-ytt-hidden-by-direction");
       if (!node.hasAttribute("data-ytt-hidden-by-workspace")) node.hidden = false;
     }
+    for (const bar of document.querySelectorAll("[data-ytt-group-active]")) bar.removeAttribute("data-ytt-group-active");
     for (const chip of document.querySelectorAll("[data-ytt-native-dimmed]")) chip.removeAttribute("data-ytt-native-dimmed");
     if (wasActive) { lastChipBarSig = ""; mountHomeNativeChips(); }
   };
@@ -541,15 +546,50 @@
   const hasMoreDirectionData = (s) =>
     queuedDirectionCount(s) > 0 || Boolean(s.subsContinuation) || s.searchStreams.some((x) => Boolean(x.continuation));
 
-  const renderDirectionAdvHost = () => {
-    if (!directionStageEl) return;
-    const toggleBtn = directionStageEl.querySelector(".ytt-dir-adv-toggle");
-    const host = directionStageEl.querySelector(".ytt-dir-adv-host");
-    if (toggleBtn) {
-      toggleBtn.textContent = dirAdvOpen ? "高级 ▴" : "高级 ▾";
-      toggleBtn.classList.toggle("ytt-active", dirAdvOpen);
-      toggleBtn.setAttribute("aria-expanded", String(dirAdvOpen));
+  const syncChipBarAdvButton = (btn) => {
+    if (!btn) return;
+    btn.textContent = dirAdvOpen ? "高级 ▴" : "高级 ▾";
+    btn.classList.toggle("ytt-active", dirAdvOpen);
+    btn.setAttribute("aria-expanded", String(dirAdvOpen));
+  };
+
+  const syncChipBarAdvSlot = (barInfo) => {
+    if (!activeDirectionGroupId || !barInfo?.pinParent) {
+      for (const slot of document.querySelectorAll(".ytt-chipbar-adv-slot")) slot.remove();
+      return;
     }
+    for (const stale of document.querySelectorAll(".ytt-chipbar-adv-slot")) {
+      if (stale.parentElement !== barInfo.pinParent) stale.remove();
+    }
+    let slot = barInfo.pinParent.querySelector(":scope > .ytt-chipbar-adv-slot");
+    if (!slot) {
+      slot = el(
+        "div",
+        { className: "ytt-chipbar-adv-slot" },
+        el("button", {
+          type: "button",
+          className: "ytt-dir-adv-toggle",
+          dataset: { yttAdvToggle: "direction" },
+          "aria-expanded": "false",
+          textContent: "高级 ▾",
+          onClick: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dirAdvOpen = !dirAdvOpen;
+            renderDirectionAdvHost();
+            if (dirAdvOpen && window.scrollY > 240) window.scrollTo({ top: 0, behavior: "smooth" });
+          },
+        }),
+      );
+      barInfo.pinParent.append(slot);
+    }
+    syncChipBarAdvButton(slot.querySelector(".ytt-dir-adv-toggle"));
+  };
+
+  const renderDirectionAdvHost = () => {
+    for (const btn of document.querySelectorAll('[data-ytt-adv-toggle="direction"]')) syncChipBarAdvButton(btn);
+    if (!directionStageEl) return;
+    const host = directionStageEl.querySelector(".ytt-dir-adv-host");
     if (!host) return;
     if (dirAdvOpen) {
       if (!host.querySelector(".ytt-adv-panel")) host.replaceChildren(FeedControls.createAdvancedPanel());
@@ -566,21 +606,6 @@
       directionStageEl = el(
         "section",
         { id: "ytt-direction-stage", className: "ytt-direction-stage", "aria-label": "方向探索视频" },
-        el(
-          "div",
-          { className: "ytt-dir-head" },
-          el("button", {
-            type: "button",
-            className: "ytt-dir-adv-toggle",
-            dataset: { yttAdvToggle: "direction" },
-            "aria-expanded": "false",
-            textContent: "高级 ▾",
-            onClick: () => {
-              dirAdvOpen = !dirAdvOpen;
-              renderDirectionAdvHost();
-            },
-          }),
-        ),
         el("div", { className: "ytt-dir-adv-host" }),
         el("div", { className: "ytt-video-grid" }),
         el("div", { className: "ytt-stage-footer" }),
@@ -734,21 +759,27 @@
     }
   };
 
+  const isNativeChipSelected = (chip) =>
+    Boolean(
+      chip &&
+        (chip.hasAttribute("selected") ||
+          chip.classList.contains("iron-selected") ||
+          chip.getAttribute("aria-selected") === "true" ||
+          chip.querySelector('.ytChipShapeActive, [aria-selected="true"]')),
+    );
+
   const bindNativeChipBarCapture = (container) => {
     if (boundChipBars.has(container)) return;
     boundChipBars.add(container);
     container.addEventListener("click", (e) => {
-      if (!activeDirectionGroupId || e.target.closest(".ytt-native-chip")) return;
+      if (!activeDirectionGroupId || e.target.closest(".ytt-native-chip, .ytt-chipbar-adv-slot")) return;
       const nativeChip = e.target.closest("yt-chip-cloud-chip-renderer, .ytChipBarViewModelChipWrapper");
       if (!nativeChip) return;
-      const barInfo = findNativeChipBar(getHomeBrowse());
-      const isFirst = Boolean(barInfo && nativeChip === barInfo.firstChip);
-      const isAlreadySelected = Boolean(
-        isFirst && (nativeChip.hasAttribute("selected") || nativeChip.getAttribute("aria-selected") === "true" || nativeChip.querySelector('.ytChipShapeActive, [aria-selected="true"]')),
-      );
+      const isAlreadySelected = isNativeChipSelected(nativeChip);
       exitDirectionStage();
-      if (isFirst && isAlreadySelected) {
-        // Intercept redundant YouTube reload so returning to native "All" is a 0ms in-place restore.
+      if (isAlreadySelected) {
+        // Intercept redundant click on the already-selected native chip (whether "All" or e.g. "Music")
+        // so returning to it is a 0ms in-place restore instead of reloading or toggling the filter off.
         e.preventDefault();
         e.stopImmediatePropagation();
         e.stopPropagation();
@@ -761,6 +792,9 @@
     if (!homeBrowse || activeWorkspaceId || state.groups.length === 0) {
       if (activeDirectionGroupId) exitDirectionStage();
       for (const chip of document.querySelectorAll(".ytt-native-chip")) chip.remove();
+      for (const slot of document.querySelectorAll(".ytt-chipbar-adv-slot")) slot.remove();
+      for (const bar of document.querySelectorAll("[data-ytt-group-active]")) bar.removeAttribute("data-ytt-group-active");
+      for (const chip of document.querySelectorAll("[data-ytt-native-dimmed]")) chip.removeAttribute("data-ytt-native-dimmed");
       lastChipBarSig = "";
       return;
     }
@@ -768,10 +802,14 @@
     const barInfo = findNativeChipBar(homeBrowse);
     if (!barInfo) return;
 
-    const { container, firstChip } = barInfo;
+    const { container, firstChip, nativeChips } = barInfo;
     bindNativeChipBarCapture(container);
     const shouldDim = Boolean(activeDirectionGroupId);
-    if (firstChip.hasAttribute("data-ytt-native-dimmed") !== shouldDim) firstChip.toggleAttribute("data-ytt-native-dimmed", shouldDim);
+    if (container.hasAttribute("data-ytt-group-active") !== shouldDim) container.toggleAttribute("data-ytt-group-active", shouldDim);
+    for (const nc of nativeChips) {
+      if (nc.hasAttribute("data-ytt-native-dimmed") !== shouldDim) nc.toggleAttribute("data-ytt-native-dimmed", shouldDim);
+    }
+    syncChipBarAdvSlot(barInfo);
 
     const sig = JSON.stringify({ groups: state.groups.map((g) => `${g.id}:${g.name}`), active: activeDirectionGroupId });
     const existing = [...container.querySelectorAll(":scope > .ytt-native-chip")];
@@ -1765,7 +1803,7 @@
 
   const isOwnNode = (node) => {
     const elNode = node?.nodeType === 1 ? node : node?.parentElement;
-    return Boolean(elNode?.closest?.("#ytt-direction-stage, #ytt-group-workspace, .ytt-native-chip, .ytt-group-menu, .ytt-card-menu, .ytt-feed-toast, #ytt-guide-groups"));
+    return Boolean(elNode?.closest?.("#ytt-direction-stage, #ytt-group-workspace, .ytt-native-chip, .ytt-chipbar-adv-slot, .ytt-group-menu, .ytt-card-menu, .ytt-feed-toast, #ytt-guide-groups"));
   };
 
   const pruneHiddenVideosInPlace = (videoIds) => {

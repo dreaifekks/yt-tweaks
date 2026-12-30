@@ -82,7 +82,9 @@ ytd-app:has(#ytt-group-workspace) #frosted-glass {
 .ytt-feed-toast,
 #ytt-guide-groups,
 .ytt-native-chip,
+.ytt-chipbar-adv-slot,
 [data-ytt-native-dimmed],
+[data-ytt-group-active],
 #ytt-direction-stage,
 #ytt-group-workspace {
   --ytt-menu-base: #fff;
@@ -108,7 +110,9 @@ html[dark] .ytt-card-menu,
 html[dark] .ytt-feed-toast,
 html[dark] #ytt-guide-groups,
 html[dark] .ytt-native-chip,
+html[dark] .ytt-chipbar-adv-slot,
 html[dark] [data-ytt-native-dimmed],
+html[dark] [data-ytt-group-active],
 html[dark] #ytt-direction-stage,
 html[dark] #ytt-group-workspace {
   --ytt-menu-base: #282828;
@@ -133,7 +137,9 @@ html[dark] #ytt-group-workspace {
   html:not([dark]):not([system-icons]) .ytt-feed-toast,
   html:not([dark]):not([system-icons]) #ytt-guide-groups,
   html:not([dark]):not([system-icons]) .ytt-native-chip,
+  html:not([dark]):not([system-icons]) .ytt-chipbar-adv-slot,
   html:not([dark]):not([system-icons]) [data-ytt-native-dimmed],
+  html:not([dark]):not([system-icons]) [data-ytt-group-active],
   html:not([dark]):not([system-icons]) #ytt-direction-stage,
   html:not([dark]):not([system-icons]) #ytt-group-workspace {
     --ytt-menu-base: #282828;
@@ -621,11 +627,14 @@ html[dark] .ytt-native-chip.ytt-active {
   }
 }
 
-/* Visually dim YouTube's native first "All" chip while a direction chip is active without
-   mutating Polymer's selected attribute or internal chip nodes. */
+/* Visually dim ALL YouTube native chips (not just "All", e.g. "Music", "Gaming") while a
+   group direction chip is active without mutating Polymer's selected state. */
 [data-ytt-native-dimmed] .ytChipShapeChip.ytChipShapeActive,
 [data-ytt-native-dimmed] .ytChipShapeChip,
-[data-ytt-native-dimmed] #chip-container {
+[data-ytt-native-dimmed] #chip-container,
+[data-ytt-group-active] > :is(yt-chip-cloud-chip-renderer, .ytChipBarViewModelChipWrapper) .ytChipShapeChip.ytChipShapeActive,
+[data-ytt-group-active] > :is(yt-chip-cloud-chip-renderer, .ytChipBarViewModelChipWrapper) .ytChipShapeChip,
+[data-ytt-group-active] > :is(yt-chip-cloud-chip-renderer, .ytChipBarViewModelChipWrapper) #chip-container {
   background: var(--ytt-chip-bg) !important;
   background-color: var(--ytt-chip-bg) !important;
   color: var(--ytt-text) !important;
@@ -633,7 +642,13 @@ html[dark] .ytt-native-chip.ytt-active {
 }
 
 [data-ytt-native-dimmed] .ytChipShapeText,
-[data-ytt-native-dimmed] yt-formatted-string#text {
+[data-ytt-native-dimmed] .ytChipShapeIcon,
+[data-ytt-native-dimmed] button,
+[data-ytt-native-dimmed] yt-formatted-string#text,
+[data-ytt-group-active] > :is(yt-chip-cloud-chip-renderer, .ytChipBarViewModelChipWrapper) .ytChipShapeText,
+[data-ytt-group-active] > :is(yt-chip-cloud-chip-renderer, .ytChipBarViewModelChipWrapper) .ytChipShapeIcon,
+[data-ytt-group-active] > :is(yt-chip-cloud-chip-renderer, .ytChipBarViewModelChipWrapper) button,
+[data-ytt-group-active] > :is(yt-chip-cloud-chip-renderer, .ytChipBarViewModelChipWrapper) yt-formatted-string#text {
   color: var(--ytt-text) !important;
 }
 
@@ -1482,26 +1497,52 @@ html[dark] .ytt-native-chip.ytt-active {
   width: 160px;
 }
 
-/* ---- Home direction stage compact header & shared Advanced feed panel ---------------- */
+/* ---- Chip-bar right-pinned Advanced toggle & shared Advanced feed panel -------------- */
 
-.ytt-dir-head {
+ytd-feed-filter-chip-bar-renderer #chips-content:has(> .ytt-chipbar-adv-slot) {
+  padding-right: 108px !important;
+}
+
+ytd-feed-filter-chip-bar-renderer #chips-content:has(> .ytt-chipbar-adv-slot) #right-arrow {
+  right: 84px !important;
+}
+
+ytd-feed-filter-chip-bar-renderer:has(> .ytt-chipbar-adv-slot),
+chip-bar-view-model:has(> .ytt-chipbar-adv-slot) {
+  position: relative;
+  display: block;
+  padding-right: 96px;
+}
+
+.ytt-chipbar-adv-slot {
+  position: absolute;
+  top: 0;
+  right: 24px;
+  bottom: 0;
+  z-index: 2025;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  margin-bottom: 10px;
+  padding-left: 10px;
+  background: var(--ytt-card-bg);
+}
+
+ytd-feed-filter-chip-bar-renderer > .ytt-chipbar-adv-slot,
+chip-bar-view-model > .ytt-chipbar-adv-slot {
+  right: 16px;
 }
 
 .ytt-dir-adv-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  padding: 0 11px;
+  height: 32px;
+  padding: 0 12px;
   border: 1px solid var(--ytt-line);
-  border-radius: 14px;
+  border-radius: 8px;
   background: var(--ytt-chip-bg);
   color: var(--ytt-text);
-  font: 500 12px / 1 inherit;
+  font: 500 13px / 1 inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 
