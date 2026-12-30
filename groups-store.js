@@ -53,12 +53,14 @@
     return (h >>> 0).toString(16).padStart(8, "0");
   };
 
+  const RAW_UC_ID_RE = /^UC[A-Za-z0-9_-]{20,}$/;
+
   const normalizeChannelKey = (input) => {
     if (typeof input !== "string") return "";
     const raw = input.trim();
     if (!raw) return "";
 
-    if (/^UC[A-Za-z0-9_-]{20,}$/.test(raw)) return `/channel/${raw}`;
+    if (RAW_UC_ID_RE.test(raw)) return `/channel/${raw}`;
 
     let pathname = raw;
     if (raw.startsWith("@")) {
@@ -93,6 +95,19 @@
     }
 
     return "";
+  };
+
+  const normalizeChannelTitle = (name) => {
+    if (typeof name !== "string") return "";
+    const cleaned = name.normalize("NFC").replace(/\s+/g, " ").trim();
+    if (!cleaned || RAW_UC_ID_RE.test(cleaned)) return "";
+    return cleaned.toLowerCase();
+  };
+
+  const isHandlelessNamedChannel = (ch) => {
+    if (!ch || ch.handle || ch.key.startsWith("/@")) return false;
+    if (ch.key.startsWith("/channel/") && ch.name === ch.key.slice(9)) return false;
+    return Boolean(normalizeChannelTitle(ch.name));
   };
 
   const emptyState = () => ({
@@ -857,6 +872,18 @@
     return set;
   };
 
+  const getHandlelessTitleMap = (state, targetId) => {
+    const map = new Map();
+    for (const ch of getGroupChannels(state, targetId)) {
+      if (!isHandlelessNamedChannel(ch)) continue;
+      const norm = normalizeChannelTitle(ch.name);
+      const bucket = map.get(norm);
+      if (bucket) bucket.push(ch);
+      else map.set(norm, [ch]);
+    }
+    return map;
+  };
+
   const getChannelLabel = (state, infoOrKey) => {
     const ch = findChannel(state, infoOrKey);
     if (!ch || ch.memberships.length === 0) return "分组";
@@ -1058,6 +1085,87 @@
       }
     });
 
+  // Debounced lazy handle backfill for imported /channel/UC... records once YouTube exposes /@handle.
+  // Preserves each channel's existing updatedAt so passive handle learning never overrides a newer
+  // remote membership edit or resurrects a tombstoned channel during LWW merge.
+  const pendingHandlePairs = new Map();
+  let handleLearnTimer = 0;
+
+  const flushLearnedHandles = () => {
+    clearTimeout(handleLearnTimer);
+    handleLearnTimer = 0;
+    const batch = [...pendingHandlePairs.values()]
+      .filter((item) => !item.conflict)
+      .sort((a, b) => Number(a.byTitle) - Number(b.byTitle));
+    pendingHandlePairs.clear();
+    if (batch.length === 0) return Promise.resolve(cachedState);
+    return enqueue(async () => {
+      let changed = false;
+      const saved = await withOriginLock(async () => {
+        const current = await readLocal();
+        const draft = structuredClone(current);
+
+        const titleCounts = new Map();
+        for (const ch of Object.values(draft.channels)) {
+          if (!isHandlelessNamedChannel(ch)) continue;
+          const nt = normalizeChannelTitle(ch.name);
+          titleCounts.set(nt, (titleCounts.get(nt) || 0) + 1);
+        }
+
+        const byTitleHandleClaims = new Map();
+        for (const item of batch) {
+          if (!item.byTitle) continue;
+          const h = normalizeChannelKey(item.handle);
+          if (h.startsWith("/@")) byTitleHandleClaims.set(h, (byTitleHandleClaims.get(h) || 0) + 1);
+        }
+
+        for (const item of batch) {
+          const ch = draft.channels[item.key] || findChannel(draft, item.key);
+          if (!ch || ch.handle) continue;
+          const handle = normalizeChannelKey(item.handle);
+          if (!handle.startsWith("/@")) continue;
+          const existingOwner = findChannel(draft, handle);
+          if (existingOwner && existingOwner !== ch) continue;
+          if (item.byTitle) {
+            if ((byTitleHandleClaims.get(handle) || 0) > 1) continue;
+            const nt = normalizeChannelTitle(ch.name);
+            if (!nt || (titleCounts.get(nt) || 0) !== 1) continue;
+          }
+          ch.handle = handle;
+          changed = true;
+        }
+
+        if (!changed) return current;
+        return commitLocalMergeUnlocked(draft, { isOwn: true });
+      });
+      if (changed) await scheduleSyncWrite(saved);
+      return saved;
+    });
+  };
+
+  const learnChannelHandles = (pairs) => {
+    if (!Array.isArray(pairs) || pairs.length === 0) return;
+    for (const raw of pairs) {
+      const key = normalizeChannelKey(raw?.key || raw?.channelId || "");
+      const handle = normalizeChannelKey(raw?.handle || "");
+      if (!key || !handle.startsWith("/@")) continue;
+      if (cachedState.channels[key]?.handle === handle) continue;
+      const byTitle = Boolean(raw?.byTitle);
+      const prev = pendingHandlePairs.get(key);
+      if (!prev) {
+        pendingHandlePairs.set(key, { key, handle, byTitle, conflict: false });
+      } else if (!byTitle) {
+        pendingHandlePairs.set(key, { key, handle, byTitle: false, conflict: false });
+      } else if (prev.byTitle && prev.handle !== handle) {
+        prev.conflict = true;
+      }
+    }
+    if (pendingHandlePairs.size === 0) return;
+    if (!handleLearnTimer) {
+      handleLearnTimer = setTimeout(flushLearnedHandles, 120);
+    }
+  };
+
   // JSON export & strict validated import (merge via LWW).
   const exportJson = async (state) => {
     const s = normalizeState(state || (await readLocal()));
@@ -1076,9 +1184,189 @@
 
   const isPlainObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
+  const parseJsonObj = (val) => {
+    if (isPlainObj(val)) return val;
+    if (typeof val === "string") {
+      try {
+        const parsed = JSON.parse(val);
+        if (isPlainObj(parsed)) return parsed;
+      } catch {
+        // ignore invalid embedded JSON strings
+      }
+    }
+    return null;
+  };
+
+  const makePtId = (prefix, rawKey) => {
+    if (/^[A-Za-z0-9_]+$/.test(rawKey)) return `${prefix}_${rawKey}`;
+    const slug = rawKey.trim().replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+    return slug ? `${prefix}_${slug}-${payloadHash(rawKey)}` : `${prefix}-${payloadHash(rawKey)}`;
+  };
+
+  const collectPtChildKeys = (node, parentKey, out) => {
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        if (typeof item === "string" && item.trim() && item !== parentKey && !out.includes(item)) {
+          out.push(item);
+        }
+      }
+      return;
+    }
+    if (!isPlainObj(node)) return;
+    for (const [k, v] of Object.entries(node)) {
+      if (!k.trim() || k === parentKey) continue;
+      if (!out.includes(k)) out.push(k);
+      if (isPlainObj(v) || Array.isArray(v)) collectPtChildKeys(v, parentKey, out);
+    }
+  };
+
+  // Pure translator from PocketTube backup JSON (youtube_subscription_manager_*.json) to v1 state.
+  // Drops OAuth tokens, health/topic caches, and unrelated extension preferences.
+  const convertPocketTubeJson = (obj, fallbackTs) => {
+    const ts = Number.isFinite(fallbackTs) && fallbackTs > 0 ? fallbackTs : Date.now();
+    const rawCols = typeof obj.ysc_collection === "string" ? parseJsonObj(obj.ysc_collection) : obj.ysc_collection;
+    if (!isPlainObj(rawCols) && !Array.isArray(rawCols)) {
+      throw new Error("无效的 PocketTube 备份：ysc_collection 格式错误");
+    }
+
+    const colMap = new Map();
+    if (Array.isArray(rawCols)) {
+      for (const item of rawCols) {
+        if (typeof item === "string" && item.trim() && !colMap.has(item)) colMap.set(item, item.trim());
+      }
+    } else {
+      for (const [k, v] of Object.entries(rawCols)) {
+        const label = typeof v === "string" && v.trim() ? v.trim() : k.trim();
+        if (label) colMap.set(k, label);
+      }
+    }
+
+    const settings = parseJsonObj(obj.ysc_settings);
+    const subTree = (settings && !Array.isArray(settings.sub_groups) && parseJsonObj(settings.sub_groups)) || {};
+
+    const childrenByParent = new Map();
+    const candidateChildren = new Set();
+    for (const [pKey, rawChildren] of Object.entries(subTree)) {
+      if (!pKey.trim()) continue;
+      const kids = [];
+      collectPtChildKeys(rawChildren, pKey, kids);
+      const validKids = kids.filter((cKey) => colMap.has(cKey) || Array.isArray(obj[cKey]));
+      childrenByParent.set(pKey, validKids);
+      for (const cKey of validKids) candidateChildren.add(cKey);
+    }
+
+    const topKeys = [];
+    const addTop = (k) => {
+      if (k.trim() && !topKeys.includes(k)) topKeys.push(k);
+    };
+    for (const pKey of Object.keys(subTree)) {
+      if (candidateChildren.has(pKey)) continue;
+      if (colMap.has(pKey) || (childrenByParent.get(pKey)?.length || 0) > 0 || Array.isArray(obj[pKey])) {
+        addTop(pKey);
+      }
+    }
+    for (const colKey of colMap.keys()) {
+      if (!candidateChildren.has(colKey)) addTop(colKey);
+    }
+
+    const targetIdByColKey = new Map();
+    const placedCols = new Set();
+    const groups = [];
+
+    const buildGroup = (gKey) => {
+      if (placedCols.has(gKey)) return;
+      const gName = colMap.get(gKey) || gKey.trim();
+      if (!gName) return;
+      placedCols.add(gKey);
+      const gid = makePtId("g_pt", gKey);
+      targetIdByColKey.set(gKey, gid);
+
+      const subgroups = [];
+      for (const sKey of childrenByParent.get(gKey) || []) {
+        if (placedCols.has(sKey)) continue;
+        const sName = colMap.get(sKey) || sKey.trim();
+        if (!sName) continue;
+        placedCols.add(sKey);
+        const sid = makePtId("s_pt", sKey);
+        targetIdByColKey.set(sKey, sid);
+        subgroups.push({ id: sid, name: sName, order: subgroups.length, updatedAt: ts });
+      }
+      groups.push({ id: gid, name: gName, order: groups.length, collapsed: false, updatedAt: ts, subgroups });
+    };
+
+    for (const gKey of topKeys) buildGroup(gKey);
+    for (const colKey of colMap.keys()) {
+      if (!placedCols.has(colKey)) buildGroup(colKey);
+    }
+
+    const metaByKey = new Map();
+    const rawMeta = parseJsonObj(obj.ysc_channel_metadata);
+    if (rawMeta) {
+      for (const [rawCid, m] of Object.entries(rawMeta)) {
+        if (!isPlainObj(m)) continue;
+        const key = normalizeChannelKey(rawCid);
+        if (!key) continue;
+        const title = typeof m.title === "string" && m.title.trim() ? m.title.trim() : "";
+        let img = typeof m.img === "string" && m.img.trim() ? m.img.trim() : "";
+        if (img.startsWith("//")) img = `https:${img}`;
+        metaByKey.set(key, { title, img });
+      }
+    }
+
+    const titleByKey = new Map();
+    const rawTitleId = parseJsonObj(obj.ysc_title_id);
+    if (rawTitleId) {
+      for (const [k, v] of Object.entries(rawTitleId)) {
+        const valKey = typeof v === "string" ? normalizeChannelKey(v) : "";
+        if (valKey.startsWith("/channel/") && k.trim() && !titleByKey.has(valKey)) {
+          titleByKey.set(valKey, k.trim());
+          continue;
+        }
+        const keyAsCid = normalizeChannelKey(k);
+        if (keyAsCid.startsWith("/channel/") && typeof v === "string" && v.trim() && !titleByKey.has(keyAsCid)) {
+          titleByKey.set(keyAsCid, v.trim());
+        }
+      }
+    }
+
+    const membershipsByKey = new Map();
+    for (const [colKey, targetId] of targetIdByColKey.entries()) {
+      const list = obj[colKey];
+      if (!Array.isArray(list)) continue;
+      for (const rawCid of list) {
+        if (typeof rawCid !== "string") continue;
+        const key = normalizeChannelKey(rawCid);
+        if (!key) continue;
+        let mems = membershipsByKey.get(key);
+        if (!mems) {
+          mems = [];
+          membershipsByKey.set(key, mems);
+        }
+        if (!mems.includes(targetId)) mems.push(targetId);
+      }
+    }
+
+    const channels = {};
+    for (const [key, memberships] of membershipsByKey.entries()) {
+      const meta = metaByKey.get(key);
+      const fallbackName = key.replace(/^\/(?:channel\/|c\/|user\/)?/, "");
+      const name = meta?.title || titleByKey.get(key) || fallbackName;
+      const rec = { key, name, memberships, updatedAt: ts };
+      if (key.startsWith("/channel/")) rec.channelId = key;
+      else if (key.startsWith("/@")) rec.handle = key;
+      if (meta?.img) rec.avatar = meta.img;
+      channels[key] = rec;
+    }
+
+    return normalizeState({ version: 1, updatedAt: ts, groups, channels, tombstones: {} }, ts);
+  };
+
   const parseIncomingJson = (input, fallbackTs) => {
     const obj = typeof input === "string" ? JSON.parse(input) : input;
     if (!isPlainObj(obj)) throw new Error("无效的分组 JSON 格式");
+    if ("ysc_collection" in obj && typeof obj.version !== "number") {
+      return convertPocketTubeJson(obj, fallbackTs);
+    }
     for (const k of Object.keys(obj)) {
       if (!ALLOWED_IMPORT_KEYS.has(k)) throw new Error(`包含未识别的字段：${k}`);
     }
@@ -1338,6 +1626,9 @@
         if (rawNew === undefined) {
           ownState = null;
           ownStateAt = 0;
+          clearTimeout(handleLearnTimer);
+          handleLearnTimer = 0;
+          pendingHandlePairs.clear();
           notify(emptyState());
           return;
         }
@@ -1377,7 +1668,11 @@
     return () => listeners.delete(fn);
   };
 
-  const flushSync = () => syncLoop || Promise.resolve();
+  const flushSync = async () => {
+    if (handleLearnTimer || pendingHandlePairs.size > 0) await flushLearnedHandles();
+    await mutationQueue;
+    if (syncLoop) await syncLoop;
+  };
 
   globalThis.YTTGroups = {
     LOCAL_KEY,
@@ -1385,9 +1680,11 @@
     SYNC_META_KEY,
     SYNC_CHUNK_PREFIX,
     normalizeChannelKey,
+    normalizeChannelTitle,
     emptyState,
     normalizeState,
     mergeStates,
+    convertPocketTubeJson,
     encodeSyncShards,
     readSync,
     load,
@@ -1400,6 +1697,7 @@
     findTarget,
     getGroupChannels,
     getFilterKeys,
+    getHandlelessTitleMap,
     getChannelLabel,
     createGroup,
     renameGroup,
@@ -1412,6 +1710,7 @@
     moveSubgroup,
     setChannelMembership,
     removeChannelFromScope,
+    learnChannelHandles,
     exportJson,
     importJson,
     supportsFileSync,

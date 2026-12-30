@@ -5,6 +5,7 @@
 (() => {
   const SESSION_FILTER_KEY = "ytt-active-group-filter";
   const CHANNEL_LINK_SEL = 'a[href^="/@"], a[href^="/channel/"], a[href^="/c/"], a[href^="/user/"]';
+  const NON_AUTHOR_ANCESTOR_SEL = "h3, #video-title, #video-title-link, .yt-lockup-metadata-view-model__title, #description-text";
   const FEED_ITEM_SEL = "ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-video-renderer";
   const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -298,6 +299,14 @@
 
   // ---- Mount assign buttons on Watch, Channel, and /feed/channels -----------------------
 
+  const maybeLearnDirectHandle = (info) => {
+    if (!info?.channelId || !info?.handle) return;
+    const known = YTTGroups.findChannel(state, info.channelId);
+    if (known && !known.handle && !YTTGroups.findChannel(state, info.handle)) {
+      YTTGroups.learnChannelHandles([{ key: known.key, handle: info.handle }]);
+    }
+  };
+
   const mountWatchButton = () => {
     const owner = document.querySelector("ytd-watch-metadata #owner");
     if (!owner || owner.closest("[hidden]")) return;
@@ -308,10 +317,18 @@
       if (existing) existing.remove();
       return;
     }
+    let handle = "";
+    let channelId = "";
+    for (const a of owner.querySelectorAll(CHANNEL_LINK_SEL)) {
+      const k = YTTGroups.normalizeChannelKey(a.getAttribute("href") || "");
+      if (!handle && k.startsWith("/@")) handle = k;
+      else if (!channelId && k.startsWith("/channel/")) channelId = k;
+    }
     const name = owner.querySelector("ytd-channel-name a, #channel-name a")?.textContent?.trim() || link?.textContent?.trim() || "";
     const avatar = owner.querySelector("yt-img-shadow img, #avatar img")?.getAttribute("src") || "";
-    const info = buildChannelInfo({ key, name, avatar });
+    const info = buildChannelInfo({ key, handle, channelId, name, avatar });
     if (!info) return;
+    maybeLearnDirectHandle(info);
 
     if (existing) {
       updateAssignButton(existing, info);
@@ -359,6 +376,7 @@
     if (!browse) return;
     const info = extractChannelPageInfo(browse);
     if (!info) return;
+    maybeLearnDirectHandle(info);
 
     const modern = browse.querySelector("yt-page-header-view-model yt-flexible-actions-view-model");
     const container =
@@ -960,13 +978,19 @@
     }
 
     const allowedKeys = YTTGroups.getFilterKeys(state, activeFilterId);
+    const handlelessTitleMap = YTTGroups.getHandlelessTitleMap(state, activeFilterId);
+    const learnedPairs = [];
     let visibleCount = 0;
 
     for (const item of browse.querySelectorAll(FEED_ITEM_SEL)) {
       if (item.matches("ytd-continuation-item-renderer")) continue;
+      const authorLinks = [];
+      for (const a of item.querySelectorAll(CHANNEL_LINK_SEL)) {
+        if (!a.closest(NON_AUTHOR_ANCESTOR_SEL)) authorLinks.push(a);
+      }
       let matched = false;
       if (allowedKeys.size > 0) {
-        for (const a of item.querySelectorAll(CHANNEL_LINK_SEL)) {
+        for (const a of authorLinks) {
           const k = YTTGroups.normalizeChannelKey(a.getAttribute("href"));
           if (k && allowedKeys.has(k)) {
             matched = true;
@@ -974,8 +998,27 @@
           }
         }
       }
+      if (!matched && handlelessTitleMap.size > 0) {
+        for (const a of authorLinks) {
+          const normTitle = YTTGroups.normalizeChannelTitle(a.textContent);
+          if (!normTitle) continue;
+          const candidates = handlelessTitleMap.get(normTitle);
+          if (!candidates || candidates.length === 0) continue;
+          const k = YTTGroups.normalizeChannelKey(a.getAttribute("href"));
+          if (k && YTTGroups.findChannel(state, k)) continue;
+          matched = true;
+          if (k.startsWith("/@") && candidates.length === 1) {
+            learnedPairs.push({ key: candidates[0].key, handle: k, byTitle: true });
+          }
+          break;
+        }
+      }
       item.toggleAttribute("data-ytt-group-hidden", !matched);
       if (matched && !item.hasAttribute("data-ytt-blocked")) visibleCount++;
+    }
+
+    if (learnedPairs.length > 0) {
+      YTTGroups.learnChannelHandles(learnedPairs);
     }
 
     // Hide non-continuation shelves while keeping ytd-continuation-item-renderer active for scrolling.

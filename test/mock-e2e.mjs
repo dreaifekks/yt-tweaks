@@ -1172,6 +1172,292 @@ const safariUi = await safariPopup.evaluate(() => ({
 check("Safari fallback hides file handle bind buttons while keeping JSON import/export", safariUi.bindOpenHidden && safariUi.bindNewHidden && safariUi.syncNowHidden && safariUi.importVisible && safariUi.exportVisible, safariUi);
 await safariPopup.close();
 
+// ---- PocketTube backup JSON direct import + handleless UC title fallback & lazy handle backfill ----
+await popup.evaluate(async () => {
+  await chrome.storage.local.remove([YTTGroups.LOCAL_KEY, YTTGroups.SYNC_ERROR_KEY]);
+  await chrome.storage.sync.clear();
+});
+const ptBackupPath = path.join(dir, "youtube_subscription_manager_synthetic.json");
+const syntheticPtBackup = {
+  ysc_collection: {
+    dev: "Dev & Code",
+    rust: "Rust",
+    web: "Web",
+    retro: "Retro Hardware",
+    ambigA: "Ambig A",
+    ambigB: "Ambig B",
+    solo: "Solo Archive",
+  },
+  ysc_settings: {
+    collection_main_page: "dev",
+    file_id: "synthetic_drive_file_id_000",
+    sub_groups: {
+      dev: { rust: {}, web: {} },
+      retro: {},
+    },
+  },
+  rust: ["UC10000000000000000001aa"],
+  web: ["UC10000000000000000002bb"],
+  retro: ["UC10000000000000000001aa"],
+  ambigA: ["UC10000000000000000004dd"],
+  ambigB: ["UC10000000000000000005ee"],
+  solo: ["UC10000000000000000003cc"],
+  ysc_channel_metadata: {
+    UC10000000000000000001aa: { title: "Channel 3", img: "//example.com/ch3-avatar.jpg" },
+    UC10000000000000000004dd: { title: "Shared Title", img: "https://example.com/ambig1.jpg" },
+    UC10000000000000000005ee: { title: "Shared Title", img: "https://example.com/ambig2.jpg" },
+  },
+  ysc_title_id: {
+    "Channel 4": "UC10000000000000000002bb",
+  },
+  ysc_token_google: {
+    access_token: "SYNTHETIC_FAKE_TOKEN_NEVER_STORE",
+    refresh_token: "SYNTHETIC_FAKE_REFRESH_NEVER_STORE",
+  },
+  channelsHealth: { UC10000000000000000001aa: "2026-01-01T00:00:00Z" },
+  topicCache: { demo: [1, 2, 3] },
+  backupExpired: 1700000000,
+};
+fs.writeFileSync(ptBackupPath, JSON.stringify(syntheticPtBackup));
+
+const [ptChooser] = await Promise.all([popup.waitForEvent("filechooser"), popup.locator("#importGroups").click()]);
+await ptChooser.setFiles(ptBackupPath);
+await popup.waitForFunction(() => document.getElementById("syncStatus")?.textContent.includes("已导入并合并"));
+
+// Re-import once more to confirm deterministic IDs prevent duplicate groups.
+await popup.evaluate(async (raw) => {
+  await YTTGroups.importJson(raw);
+  await YTTGroups.flushSync();
+}, JSON.stringify(syntheticPtBackup));
+
+const ptImportState = await popup.evaluate(async () => {
+  const local = await YTTGroups.getLocal();
+  const exported = await YTTGroups.exportJson();
+  const rawLocal = JSON.stringify(await chrome.storage.local.get(null));
+  const rawSync = JSON.stringify(await chrome.storage.sync.get(null));
+  const leaked = [exported, rawLocal, rawSync].some(
+    (s) => s.includes("SYNTHETIC_FAKE_") || s.includes("ysc_token_google") || s.includes("channelsHealth") || s.includes("topicCache"),
+  );
+  const soloMap = YTTGroups.getHandlelessTitleMap(local, "g_pt_solo");
+  return {
+    leaked,
+    topNames: local.groups.map((g) => g.name),
+    devSubs: local.groups.find((g) => g.name === "Dev & Code")?.subgroups.map((s) => s.name) || [],
+    ch1: local.channels["/channel/UC10000000000000000001aa"],
+    ch2: local.channels["/channel/UC10000000000000000002bb"],
+    ch3: local.channels["/channel/UC10000000000000000003cc"],
+    soloTitleFallbackCount: soloMap.size,
+  };
+});
+check(
+  "PocketTube backup JSON translates two-level sub_groups, multi-group memberships, protocol-relative avatars, and ysc_title_id while stripping tokens and caches",
+  !ptImportState.leaked &&
+    JSON.stringify(ptImportState.topNames) === JSON.stringify(["Dev & Code", "Retro Hardware", "Ambig A", "Ambig B", "Solo Archive"]) &&
+    JSON.stringify(ptImportState.devSubs) === JSON.stringify(["Rust", "Web"]) &&
+    JSON.stringify(ptImportState.ch1?.memberships) === JSON.stringify(["s_pt_rust", "g_pt_retro"]) &&
+    ptImportState.ch1?.avatar === "https://example.com/ch3-avatar.jpg" &&
+    ptImportState.ch2?.name === "Channel 4" &&
+    !ptImportState.ch2?.handle &&
+    ptImportState.ch3?.name === "UC10000000000000000003cc" &&
+    ptImportState.soloTitleFallbackCount === 0,
+  ptImportState,
+);
+
+// Navigate to /feed/subscriptions where cards only carry /@handle author links (no /channel/UC... for Channel 3 & Channel 4).
+await page.goto("https://www.youtube.com/feed/subscriptions");
+await page.waitForSelector("#ytt-guide-groups");
+// Add a decoy card mentioning Channel 4 inside <h3> title (must NOT match) and an ambiguous-title card.
+await page.evaluate(() => {
+  const c = document.querySelector('ytd-browse[page-subtype="subscriptions"] #contents');
+  c.insertAdjacentHTML(
+    "beforeend",
+    '<ytd-rich-item-renderer class="video" id="s-title-mention"><a href="/watch?v=stm">v</a><h3>Collab with <a href="/@c4">Channel 4</a></h3><a href="/@other_author">Other Author</a></ytd-rich-item-renderer>' +
+      '<ytd-rich-item-renderer class="video" id="s-ambig"><a href="/watch?v=sam">v</a><h3>Ambig Video</h3><a href="/@shared_hdl">Shared Title</a></ytd-rich-item-renderer>',
+  );
+});
+
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "Dev & Code" }).locator(".ytt-guide-main").click();
+await page.waitForSelector(".ytt-filter-bar");
+check(
+  "handleless imported UC channels match /@handle feed cards by channel title immediately while ignoring @mentions inside video titles",
+  (await visibleSubs()).join() === "s3,s4",
+  await visibleSubs(),
+);
+
+// Wait for debounced lazy handle backfill to persist onto both UC records and propagate to popup + storage.sync.
+await popup.waitForFunction(() => {
+  const s = YTTGroups.getCached();
+  return (
+    s.channels["/channel/UC10000000000000000001aa"]?.handle === "/@c3" &&
+    s.channels["/channel/UC10000000000000000002bb"]?.handle === "/@c4"
+  );
+});
+for (let i = 0; i < 20; i++) {
+  const synced = await popup.evaluate(async () => {
+    const r = await YTTGroups.readSync();
+    return r.status === "ok" && r.state.channels["/channel/UC10000000000000000002bb"]?.handle === "/@c4";
+  });
+  if (synced) break;
+  await popup.waitForTimeout(50);
+}
+const backfillCheck = await popup.evaluate(async () => {
+  const local = await YTTGroups.getLocal();
+  const remote = await YTTGroups.readSync();
+  return {
+    ch1Handle: local.channels["/channel/UC10000000000000000001aa"]?.handle,
+    ch1Mems: local.channels["/channel/UC10000000000000000001aa"]?.memberships,
+    ch2Handle: local.channels["/channel/UC10000000000000000002bb"]?.handle,
+    syncCh2Handle: remote.status === "ok" ? remote.state.channels["/channel/UC10000000000000000002bb"]?.handle : null,
+    remainingHandleless: YTTGroups.getHandlelessTitleMap(local, "g_pt_dev").size,
+    filterKeysHasC4: YTTGroups.getFilterKeys(local, "s_pt_web").has("/@c4"),
+  };
+});
+check(
+  "feed title match lazily backfills /@handle onto UC records in local and storage.sync without altering memberships, and keeps title @mentions excluded after backfill",
+  backfillCheck.ch1Handle === "/@c3" &&
+    JSON.stringify(backfillCheck.ch1Mems) === JSON.stringify(["s_pt_rust", "g_pt_retro"]) &&
+    backfillCheck.ch2Handle === "/@c4" &&
+    backfillCheck.syncCh2Handle === "/@c4" &&
+    backfillCheck.remainingHandleless === 0 &&
+    backfillCheck.filterKeysHasC4 &&
+    (await visibleSubs()).join() === "s3,s4",
+  { ...backfillCheck, visibleAfterBackfill: await visibleSubs() },
+);
+
+// Ambiguous duplicate-title channels still display when their group is filtered, without corrupting storage handles.
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "Ambig A" }).locator(".ytt-guide-main").click();
+await page.waitForFunction(() => document.querySelector(".ytt-filter-bar-title")?.textContent === "Ambig A");
+await page.waitForTimeout(220);
+const ambigState = await popup.evaluate(async () => {
+  const local = await YTTGroups.getLocal();
+  return {
+    aHandle: local.channels["/channel/UC10000000000000000004dd"]?.handle || null,
+    bHandle: local.channels["/channel/UC10000000000000000005ee"]?.handle || null,
+  };
+});
+check(
+  "duplicate handleless channel titles across groups still filter visible cards without binding an ambiguous handle",
+  (await visibleSubs()).join() === "s-ambig" && ambigState.aHandle === null && ambigState.bHandle === null,
+  { visible: await visibleSubs(), ...ambigState },
+);
+
+// Visiting /channel/UC... directly resolves handle by exact channelId even when channel title was shared.
+await page.goto("https://www.youtube.com/channel/UC10000000000000000004dd");
+await popup.waitForFunction(() => YTTGroups.getCached().channels["/channel/UC10000000000000000004dd"]?.handle === "/@c1");
+const directChannelLearn = await popup.evaluate(async () => {
+  const local = await YTTGroups.getLocal();
+  return {
+    aHandle: local.channels["/channel/UC10000000000000000004dd"]?.handle || null,
+    bHandle: local.channels["/channel/UC10000000000000000005ee"]?.handle || null,
+  };
+});
+check(
+  "visiting /channel/UC... header lazily backfills @handle by exact channelId without touching same-named peers",
+  directChannelLearn.aHandle === "/@c1" && directChannelLearn.bHandle === null,
+  directChannelLearn,
+);
+
+// Verify LWW timestamp preservation on passive handle backfill, conflicting same-batch title handles,
+// and order-independent PocketTube group IDs (a-b vs a_b).
+const edgeInvariants = await popup.evaluate(async () => {
+  // 1) Order-independent PocketTube collection IDs when punctuation or surrounding whitespace differs.
+  const ptOrder1 = YTTGroups.convertPocketTubeJson({ ysc_collection: { "a-b": "Hyphen", a_b: "Underscore", "dev ": "Dev Padded", dev: "Dev" } }, 1000);
+  const ptOrder2 = YTTGroups.convertPocketTubeJson({ ysc_collection: { dev: "Dev", "dev ": "Dev Padded", a_b: "Underscore", "a-b": "Hyphen" } }, 1000);
+  const mergedPtOrder = YTTGroups.mergeStates(ptOrder1, ptOrder2);
+
+  // 2) Conflicting handles for the same handleless channel in one batch must not persist either handle,
+  // and a direct channelId+handle confirmation must beat an earlier title-inferred claim for the same handle.
+  await chrome.storage.local.remove(YTTGroups.LOCAL_KEY);
+  await chrome.storage.sync.clear();
+  await YTTGroups.importJson({
+    version: 1,
+    updatedAt: 500,
+    groups: [
+      { id: "g_one", name: "One", order: 0, collapsed: false, updatedAt: 500, subgroups: [] },
+      { id: "g_two", name: "Two", order: 1, collapsed: false, updatedAt: 500, subgroups: [] },
+    ],
+    channels: {
+      "/channel/UC20000000000000000001aa": {
+        key: "/channel/UC20000000000000000001aa",
+        channelId: "/channel/UC20000000000000000001aa",
+        name: "Twin Creator",
+        memberships: ["g_one"],
+        updatedAt: 500,
+      },
+      "/channel/UC20000000000000000002bb": {
+        key: "/channel/UC20000000000000000002bb",
+        channelId: "/channel/UC20000000000000000002bb",
+        name: "Moved Creator",
+        memberships: ["g_one"],
+        updatedAt: 500,
+      },
+      "/channel/UC20000000000000000003cc": {
+        key: "/channel/UC20000000000000000003cc",
+        channelId: "/channel/UC20000000000000000003cc",
+        name: "Title Claimer",
+        memberships: ["g_one"],
+        updatedAt: 500,
+      },
+      "/channel/UC20000000000000000004dd": {
+        key: "/channel/UC20000000000000000004dd",
+        channelId: "/channel/UC20000000000000000004dd",
+        name: "Direct Owner",
+        memberships: ["g_two"],
+        updatedAt: 500,
+      },
+    },
+    tombstones: {},
+  });
+  YTTGroups.learnChannelHandles([
+    { key: "/channel/UC20000000000000000001aa", handle: "/@twin_one", byTitle: true },
+    { key: "/channel/UC20000000000000000001aa", handle: "/@twin_two", byTitle: true },
+    { key: "/channel/UC20000000000000000002bb", handle: "/@moved_creator", byTitle: true },
+    { key: "/channel/UC20000000000000000003cc", handle: "/@contested_hdl", byTitle: true },
+    { key: "/channel/UC20000000000000000004dd", handle: "/@contested_hdl", byTitle: false },
+  ]);
+  await YTTGroups.flushSync();
+  const afterLearn = await YTTGroups.getLocal();
+
+  // 3) Newer remote membership move (updatedAt: 900 > 500) must win memberships while retaining backfilled handle.
+  const newerRemote = {
+    version: 1,
+    updatedAt: 900,
+    groups: afterLearn.groups,
+    channels: {
+      "/channel/UC20000000000000000002bb": {
+        key: "/channel/UC20000000000000000002bb",
+        channelId: "/channel/UC20000000000000000002bb",
+        name: "Moved Creator",
+        memberships: ["g_two"],
+        updatedAt: 900,
+      },
+    },
+    tombstones: {},
+  };
+  const mergedMove = YTTGroups.mergeStates(afterLearn, newerRemote);
+
+  return {
+    ptOrderGroupCount: mergedPtOrder.groups.length,
+    conflictSkipped: !afterLearn.channels["/channel/UC20000000000000000001aa"]?.handle,
+    directBeatTitle:
+      !afterLearn.channels["/channel/UC20000000000000000003cc"]?.handle &&
+      afterLearn.channels["/channel/UC20000000000000000004dd"]?.handle === "/@contested_hdl",
+    preservedTs: afterLearn.channels["/channel/UC20000000000000000002bb"]?.updatedAt === 500,
+    mergedMemberships: mergedMove.channels["/channel/UC20000000000000000002bb"]?.memberships,
+    mergedHandle: mergedMove.channels["/channel/UC20000000000000000002bb"]?.handle,
+  };
+});
+check(
+  "order-independent PocketTube IDs, direct-over-title priority, conflicting handle rejection, and LWW timestamp preservation all hold",
+  edgeInvariants.ptOrderGroupCount === 4 &&
+    edgeInvariants.conflictSkipped &&
+    edgeInvariants.directBeatTitle &&
+    edgeInvariants.preservedTs &&
+    JSON.stringify(edgeInvariants.mergedMemberships) === JSON.stringify(["g_two"]) &&
+    edgeInvariants.mergedHandle === "/@moved_creator",
+  edgeInvariants,
+);
+
 check("no errors on the page", errors.length === 0, errors);
 
 await ctx.close();
