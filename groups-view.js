@@ -11,25 +11,12 @@
   const DIR_INITIAL_MIN = 20;
   const DIR_INITIAL_MAX = 24;
   const DIR_PAGE_SIZE = 18;
-  // Each direction query runs two parallel /search streams (verified live 2026-12-30):
-  // "popular" = sort by view count (sp=CAM=), "fresh" = upload date this month (sp=EgIIBA==).
-  const DIR_SEARCH_STREAMS = [
-    { kind: "popular", params: "CAM=" },
-    { kind: "fresh", params: "EgIIBA==" },
-  ];
-
-  // "8.1万次观看" / "1.2K views" / "100,279 views" / "10万 回視聴" -> number; unknown -> 0.
-  const parseViewCount = (text) => {
-    const m = /(\d+(?:\.\d+)?)(万|萬|億|亿|[KkMmBb])?/.exec(String(text || "").replace(/[,，\s]/g, ""));
-    if (!m) return 0;
-    const mult = { 万: 1e4, 萬: 1e4, 億: 1e8, 亿: 1e8, k: 1e3, m: 1e6, b: 1e9 }[(m[2] || "").toLowerCase()] || 1;
-    return Number(m[1]) * mult;
-  };
   const WS_PAGE_SIZE = 20;
   const MAX_AUTO_TAGS = 20;
   const RPC_TIMEOUT_MS = 20_000;
 
   const { el, stopTypingKeys, buildChannelInfo, buildRenameInput, avatarNode, getGuideSubscribedChannels } = globalThis.YTTUi;
+  const FeedControls = globalThis.YTTFeedControls;
 
   let state = YTTGroups.emptyState();
   let stateLoaded = false;
@@ -37,14 +24,17 @@
   let blockWordsSig = "[]";
   let hideShortsSetting = YTT_DEFAULTS.hideShorts;
   let hideListsSetting = YTT_DEFAULTS.hideLists;
-  const settingsReady = chrome.storage.local
-    .get({ blockWords: YTT_DEFAULTS.blockWords, hideShorts: YTT_DEFAULTS.hideShorts, hideLists: YTT_DEFAULTS.hideLists })
-    .then(({ blockWords, hideShorts, hideLists }) => {
-      blockWordTests = compileBlockWords(blockWords);
-      blockWordsSig = JSON.stringify(blockWords || []);
-      hideShortsSetting = Boolean(hideShorts);
-      hideListsSetting = Boolean(hideLists);
-    });
+  const settingsReady = Promise.all([
+    chrome.storage.local
+      .get({ blockWords: YTT_DEFAULTS.blockWords, hideShorts: YTT_DEFAULTS.hideShorts, hideLists: YTT_DEFAULTS.hideLists })
+      .then(({ blockWords, hideShorts, hideLists }) => {
+        blockWordTests = compileBlockWords(blockWords);
+        blockWordsSig = JSON.stringify(blockWords || []);
+        hideShortsSetting = Boolean(hideShorts);
+        hideListsSetting = Boolean(hideLists);
+      }),
+    FeedControls.ready,
+  ]);
 
   // InnerTube RPC bridge.
   let rpcSeq = 0;
@@ -55,6 +45,7 @@
   let directionReqSeq = 0;
   let directionStageEl = null;
   let directionSentinelObs = null;
+  let dirAdvOpen = false;
   let lastChipBarSig = "";
   const boundChipBars = new WeakSet();
   const directionSessions = new Map();
@@ -66,6 +57,7 @@
   let wsRootEl = null;
   let wsSentinelObs = null;
   let wsPanelOpen = false;
+  let wsAdvOpen = false;
   let wsRenamingGroup = false;
   let wsRenamingSub = false;
   let wsCreatingSub = false;
@@ -179,15 +171,56 @@
     resizeObservers.set(gridEl, ro);
   };
 
+  const cardMenuHandlers = {
+    onWatchLater: async (video) => {
+      try {
+        await innertube("addToWatchLater", { videoId: video.videoId });
+        FeedControls.showToast("已保存到「稍后观看」");
+      } catch {
+        FeedControls.showToast("保存失败，请确认已登录 YouTube");
+      }
+    },
+    onNotInterested: async (video) => {
+      FeedControls.hideVideo(video.videoId);
+      if (!video.feedbackToken) {
+        FeedControls.showToast("已隐藏该视频");
+        return;
+      }
+      try {
+        await innertube("sendNotInterested", { feedbackToken: video.feedbackToken });
+        FeedControls.showToast("已隐藏并同步到 YouTube");
+      } catch {
+        FeedControls.showToast("已本地隐藏，同步到 YouTube 失败");
+      }
+    },
+    onBlockChannel: (video) => {
+      FeedControls.blockChannel({
+        key: video.channelKey,
+        handle: video.channelHandle,
+        channelId: video.channelId,
+        name: video.channelName,
+      });
+      FeedControls.showToast(`已屏蔽探索频道：${video.channelName || video.channelKey}`);
+    },
+  };
+
   const createVideoCard = (video, { showMemberBadge = false } = {}) => {
     const channelHref = video.channelHandle || video.channelId || video.channelKey || "#";
     const metaParts = [video.viewsText, video.publishedText].filter(Boolean).join(" · ");
     const videoUrl = video.url || `/watch?v=${video.videoId}`;
+    const watchedPct = Math.min(100, Math.max(0, Math.round(Number(video.watchedPercent) || 0)));
     return el(
       "article",
       {
         className: "ytt-video-card",
-        dataset: { videoId: video.videoId, channelKey: video.channelKey || "", source: video.source || "", member: video.isMember ? "true" : "false" },
+        dataset: {
+          videoId: video.videoId,
+          channelKey: video.channelKey || "",
+          channelHandle: video.channelHandle || "",
+          channelId: video.channelId || "",
+          source: video.source || "",
+          member: video.isMember ? "true" : "false",
+        },
       },
       el(
         "a",
@@ -195,6 +228,9 @@
         video.thumbnail ? el("img", { className: "ytt-card-thumb-img", src: video.thumbnail, alt: "", loading: "lazy" }) : el("div", { className: "ytt-card-thumb-placeholder" }),
         video.durationText ? el("span", { className: video.isLive ? "ytt-card-duration ytt-card-live" : "ytt-card-duration", textContent: video.durationText }) : null,
         showMemberBadge && video.isMember ? el("span", { className: "ytt-card-member-badge", textContent: "组内订阅" }) : null,
+        watchedPct > 0
+          ? el("div", { className: "ytt-card-progress", "aria-hidden": "true" }, el("div", { className: "ytt-card-progress-fill", style: `width:${watchedPct}%` }))
+          : null,
       ),
       el(
         "div",
@@ -207,6 +243,7 @@
           el("a", { className: "ytt-card-channel", href: channelHref, textContent: video.channelName || video.channelKey || "" }),
           metaParts ? el("div", { className: "ytt-card-stats", textContent: metaParts }) : null,
         ),
+        FeedControls.createCardMenuButton(video, cardMenuHandlers),
       ),
     );
   };
@@ -268,7 +305,9 @@
   const exitDirectionStage = () => {
     const wasActive = Boolean(activeDirectionGroupId || directionStageEl);
     activeDirectionGroupId = "";
+    dirAdvOpen = false;
     directionReqSeq++;
+    FeedControls.closeCardMenu();
     if (directionSentinelObs) { directionSentinelObs.disconnect(); directionSentinelObs = null; }
     if (directionStageEl) { directionStageEl.remove(); directionStageEl = null; }
     for (const node of document.querySelectorAll("[data-ytt-hidden-by-direction]")) {
@@ -290,6 +329,7 @@
       bw: blockWordsSig,
       hs: hideShortsSetting,
       hl: hideListsSetting,
+      fs: FeedControls.getSettingsSig(),
     });
   };
 
@@ -330,36 +370,40 @@
       exitDirectionStage();
       return;
     }
-    activeDirectionGroupId = "";
-    openDirectionStage(reloadId);
+    openDirectionStage(reloadId, { forceReload: true });
   };
 
-  const queuedDirectionCount = (s) => s.memberQueue.length + s.popularQueue.length + s.freshQueue.length;
+  const queuedDirectionCount = (s) => s.memberQueue.length + s.streamAQueue.length + s.streamBQueue.length;
 
-  // Alternate the highest- and lowest-viewed fresh videos (with a little jitter among the top/bottom 2)
-  // so recent uploads read like a recommendation feed instead of a wall of near-zero-view clips.
-  const takeFreshVideo = (session) => {
-    const q = session.freshQueue;
-    if (q.length <= 1) return q.shift();
-    q.sort((a, b) => b.viewCount - a.viewCount);
-    session.freshPickHigh = !session.freshPickHigh;
-    const offset = Math.floor(Math.random() * 2);
-    return q.splice(session.freshPickHigh ? offset : q.length - 1 - offset, 1)[0];
+  // Alternate highest- and lowest-viewed videos (with slight top/bottom jitter when >=4 remain)
+  // so non-view-sorted streams read like a recommendation feed instead of a wall of low-view clips.
+  const takeFromStreamQueue = (queue, altEnabled, session, flagKey) => {
+    if (!altEnabled || queue.length <= 1) return queue.shift();
+    queue.sort((a, b) => b.viewCount - a.viewCount);
+    session[flagKey] = !session[flagKey];
+    const offset = queue.length >= 4 ? Math.floor(Math.random() * 2) : 0;
+    return queue.splice(session[flagKey] ? offset : queue.length - 1 - offset, 1)[0];
   };
 
-  // Member first, then roughly 1 member per 3 cards; explore slots alternate popular/fresh 1:1.
+  // Member first, then roughly 1 member per 3 cards; explore slots interleave A/B by ratioA.
   const takeExploreVideo = (session) => {
-    const wantFresh = session.nextExploreFresh;
-    session.nextExploreFresh = !wantFresh;
-    if (wantFresh ? session.freshQueue.length > 0 : session.popularQueue.length === 0) return takeFreshVideo(session);
-    return session.popularQueue.shift();
+    const hasA = session.streamAQueue.length > 0;
+    const hasB = session.streamBQueue.length > 0;
+    if (!hasA) return takeFromStreamQueue(session.streamBQueue, session.altB, session, "pickHighB");
+    if (!hasB) return takeFromStreamQueue(session.streamAQueue, session.altA, session, "pickHighA");
+    session.exploreAccA += session.ratioA;
+    if (session.exploreAccA >= 100) {
+      session.exploreAccA -= 100;
+      return takeFromStreamQueue(session.streamAQueue, session.altA, session, "pickHighA");
+    }
+    return takeFromStreamQueue(session.streamBQueue, session.altB, session, "pickHighB");
   };
 
   const mixDirectionBatch = (session, targetCount) => {
     const batch = [];
     let exploreStreak = 0;
     while (batch.length < targetCount && queuedDirectionCount(session) > 0) {
-      const hasExplore = session.popularQueue.length + session.freshQueue.length > 0;
+      const hasExplore = session.streamAQueue.length + session.streamBQueue.length > 0;
       if (session.memberQueue.length > 0 && (exploreStreak >= 2 || !hasExplore || batch.length === 0)) {
         batch.push(session.memberQueue.shift());
         exploreStreak = 0;
@@ -371,29 +415,104 @@
     return batch;
   };
 
-  // source: "subs" | "popular" | "fresh"
+  const syncRenderedCardProgress = (rootEl, videoId, pct) => {
+    if (!rootEl || pct <= 0) return;
+    for (const card of rootEl.querySelectorAll(".ytt-video-card")) {
+      if (card.dataset.videoId !== videoId) continue;
+      const thumb = card.querySelector(".ytt-card-thumb");
+      if (!thumb) continue;
+      let fill = thumb.querySelector(".ytt-card-progress-fill");
+      if (!fill) {
+        fill = el("div", { className: "ytt-card-progress-fill" });
+        thumb.append(el("div", { className: "ytt-card-progress", "aria-hidden": "true" }, fill));
+      }
+      fill.style.width = `${pct}%`;
+    }
+  };
+
+  const removeFromList = (arr, item) => {
+    const idx = arr.indexOf(item);
+    if (idx !== -1) arr.splice(idx, 1);
+  };
+
+  const mergeDuplicateDirectionVideo = (session, raw) => {
+    const existing = session.itemsById.get(raw.videoId);
+    if (!existing) return;
+    if (!existing.feedbackToken && raw.feedbackToken) existing.feedbackToken = raw.feedbackToken;
+    const incomingPct = Math.min(100, Math.max(0, Math.round(Number(raw.watchedPercent) || 0)));
+    if (incomingPct <= (Number(existing.watchedPercent) || 0)) return;
+    existing.watchedPercent = incomingPct;
+    if (FeedControls.shouldHideByWatched(existing)) {
+      session.itemsById.delete(raw.videoId);
+      removeFromList(session.memberQueue, existing);
+      removeFromList(session.streamAQueue, existing);
+      removeFromList(session.streamBQueue, existing);
+      removeFromList(session.rendered, existing);
+      if (directionStageEl && activeDirectionGroupId === session.groupId) {
+        for (const card of directionStageEl.querySelectorAll(".ytt-video-card")) {
+          if (card.dataset.videoId === raw.videoId) card.remove();
+        }
+      }
+    } else if (directionStageEl && activeDirectionGroupId === session.groupId) {
+      syncRenderedCardProgress(directionStageEl, raw.videoId, incomingPct);
+    }
+  };
+
+  // source: "subs" | "streamA" | "streamB"
   const ingestDirectionVideos = (session, videos, groupId, source) => {
     const fromSubs = source === "subs";
     const allowedKeys = YTTGroups.getFilterKeys(state, groupId);
     const handlelessMap = YTTGroups.getHandlelessTitleMap(state, groupId);
     const learnedPairs = [];
     for (const raw of videos || []) {
-      if (isVideoBlocked(raw) || session.seenIds.has(raw.videoId)) continue;
+      if (!raw?.videoId) continue;
+      if (session.seenIds.has(raw.videoId)) {
+        mergeDuplicateDirectionVideo(session, raw);
+        continue;
+      }
+      // Record watched-filtered IDs in seenIds so progress-less duplicates from /search cannot reappear.
+      if (FeedControls.shouldHideByWatched(raw)) {
+        session.seenIds.add(raw.videoId);
+        continue;
+      }
+      if (isVideoBlocked(raw) || FeedControls.isVideoHidden(raw)) continue;
       // Title fallback is strictly limited to FEsubscriptions; never infer handles from /search results.
       const m = matchMemberChannel(raw, allowedKeys, handlelessMap, learnedPairs, { allowTitleFallback: fromSubs });
       if (fromSubs && !m.matched) continue;
+      const viewCount = FeedControls.parseViewCount(raw.viewsText);
+      const item = { ...raw, isMember: m.matched, viewCount };
+      if (!m.matched) {
+        if (FeedControls.isChannelBlocked(item) || !FeedControls.passesViewBounds(item)) continue;
+      }
       session.seenIds.add(raw.videoId);
-      const item = { ...raw, isMember: m.matched, viewCount: parseViewCount(raw.viewsText) };
+      session.itemsById.set(raw.videoId, item);
       if (m.matched) session.memberQueue.push(item);
-      else if (source === "fresh") session.freshQueue.push(item);
-      else session.popularQueue.push(item);
+      else if (source === "streamA") session.streamAQueue.push(item);
+      else session.streamBQueue.push(item);
     }
     if (learnedPairs.length > 0) YTTGroups.learnChannelHandles(learnedPairs);
   };
 
-  const fetchNextDirectionStreams = async (session, groupId) => {
+  const hasStreamContinuation = (session, kind) => session.searchStreams.some((s) => s.kind === kind && Boolean(s.continuation));
+
+  const getDirectionStreamDeficit = (session, minTotal, mixTarget = minTotal) => {
+    const totalShort = queuedDirectionCount(session) < minTotal;
+    const memberSlots = Math.min(session.memberQueue.length, Math.ceil(mixTarget / 3));
+    const exploreSlots = Math.max(0, mixTarget - memberSlots);
+    const hasA = session.searchStreams.some((s) => s.kind === "streamA");
+    const hasB = session.searchStreams.some((s) => s.kind === "streamB");
+    const wantA = hasA ? (hasB ? Math.ceil((exploreSlots * session.ratioA) / 100) : exploreSlots) : 0;
+    const wantB = hasB ? (hasA ? Math.ceil((exploreSlots * (100 - session.ratioA)) / 100) : exploreSlots) : 0;
+    return {
+      needSubs: Boolean(session.subsContinuation) && totalShort,
+      needA: hasStreamContinuation(session, "streamA") && (session.streamAQueue.length < wantA || totalShort),
+      needB: hasStreamContinuation(session, "streamB") && (session.streamBQueue.length < wantB || totalShort),
+    };
+  };
+
+  const fetchNextDirectionStreams = async (session, groupId, { needSubs = true, needA = true, needB = true } = {}) => {
     const tasks = [];
-    if (session.subsContinuation) {
+    if (needSubs && session.subsContinuation) {
       const cont = session.subsContinuation;
       session.subsContinuation = "";
       tasks.push(
@@ -404,6 +523,8 @@
     }
     for (const stream of session.searchStreams) {
       if (!stream.continuation) continue;
+      if (stream.kind === "streamA" && !needA) continue;
+      if (stream.kind === "streamB" && !needB) continue;
       const cont = stream.continuation;
       stream.continuation = "";
       tasks.push(
@@ -420,6 +541,23 @@
   const hasMoreDirectionData = (s) =>
     queuedDirectionCount(s) > 0 || Boolean(s.subsContinuation) || s.searchStreams.some((x) => Boolean(x.continuation));
 
+  const renderDirectionAdvHost = () => {
+    if (!directionStageEl) return;
+    const toggleBtn = directionStageEl.querySelector(".ytt-dir-adv-toggle");
+    const host = directionStageEl.querySelector(".ytt-dir-adv-host");
+    if (toggleBtn) {
+      toggleBtn.textContent = dirAdvOpen ? "高级 ▴" : "高级 ▾";
+      toggleBtn.classList.toggle("ytt-active", dirAdvOpen);
+      toggleBtn.setAttribute("aria-expanded", String(dirAdvOpen));
+    }
+    if (!host) return;
+    if (dirAdvOpen) {
+      if (!host.querySelector(".ytt-adv-panel")) host.replaceChildren(FeedControls.createAdvancedPanel());
+    } else if (host.children.length > 0) {
+      host.replaceChildren();
+    }
+  };
+
   const ensureDirectionStageMounted = (homeBrowse) => {
     const richGrid = homeBrowse.querySelector("ytd-rich-grid-renderer");
     const nativeContents = richGrid?.querySelector(":scope > #contents");
@@ -428,11 +566,28 @@
       directionStageEl = el(
         "section",
         { id: "ytt-direction-stage", className: "ytt-direction-stage", "aria-label": "方向探索视频" },
+        el(
+          "div",
+          { className: "ytt-dir-head" },
+          el("button", {
+            type: "button",
+            className: "ytt-dir-adv-toggle",
+            dataset: { yttAdvToggle: "direction" },
+            "aria-expanded": "false",
+            textContent: "高级 ▾",
+            onClick: () => {
+              dirAdvOpen = !dirAdvOpen;
+              renderDirectionAdvHost();
+            },
+          }),
+        ),
+        el("div", { className: "ytt-dir-adv-host" }),
         el("div", { className: "ytt-video-grid" }),
         el("div", { className: "ytt-stage-footer" }),
         el("div", { className: "ytt-stage-sentinel", "aria-hidden": "true" }),
       );
     }
+    renderDirectionAdvHost();
     // Re-parent the existing in-memory stage if YouTube SPA replaced ytd-rich-grid-renderer.
     mountBeforeNativeContents(directionStageEl, homeBrowse);
     attachGridResize(directionStageEl.querySelector(".ytt-video-grid"));
@@ -447,8 +602,10 @@
     const footer = directionStageEl.querySelector(".ytt-stage-footer");
     if (footer) footer.textContent = "正在加载更多视频…";
     try {
-      for (let guard = 0; guard < 2 && queuedDirectionCount(session) < DIR_PAGE_SIZE; guard++) {
-        if (!(await fetchNextDirectionStreams(session, groupId))) break;
+      for (let guard = 0; guard < 2; guard++) {
+        const deficit = getDirectionStreamDeficit(session, DIR_PAGE_SIZE);
+        if (!deficit.needSubs && !deficit.needA && !deficit.needB) break;
+        if (!(await fetchNextDirectionStreams(session, groupId, deficit))) break;
       }
       if (reqSeq !== directionReqSeq || activeDirectionGroupId !== groupId || !directionStageEl) return;
       const batch = mixDirectionBatch(session, DIR_PAGE_SIZE);
@@ -476,10 +633,10 @@
     directionSentinelObs.observe(sentinel);
   };
 
-  const openDirectionStage = async (groupId) => {
+  const openDirectionStage = async (groupId, { forceReload = false } = {}) => {
     const homeBrowse = getHomeBrowse();
     if (!homeBrowse || activeWorkspaceId || !state.groups.some((g) => g.id === groupId)) return;
-    if (activeDirectionGroupId === groupId) { exitDirectionStage(); return; }
+    if (!forceReload && activeDirectionGroupId === groupId) { exitDirectionStage(); return; }
 
     await settingsReady;
     activeDirectionGroupId = groupId;
@@ -502,18 +659,37 @@
     renderSkeletonCards(grid, 8);
     footer.textContent = "";
     const queries = YTTGroups.buildDirectionQueries(state, groupId);
+    const fs = FeedControls.getSettings();
+    const paramsA = FeedControls.getSearchParams(fs.streamA.sort, fs.streamA.time);
+    const paramsB = FeedControls.getSearchParams(fs.streamB.sort, fs.streamB.time);
+    const sameParams = paramsA === paramsB;
+    const useA = fs.ratioA > 0;
+    const useB = fs.ratioA < 100 && (!useA || !sameParams);
+    const bothViewsSort = fs.streamA.sort === "views" && fs.streamB.sort === "views";
+    const altA = Boolean(fs.altViews) && fs.streamA.sort !== "views";
+    const altB = Boolean(fs.altViews) && (fs.streamB.sort !== "views" || bothViewsSort);
+
+    const activeStreams = [];
+    if (useA) activeStreams.push({ kind: "streamA", params: paramsA });
+    if (useB) activeStreams.push({ kind: "streamB", params: paramsB });
+
     const session = {
       groupId,
       configSig: buildGroupConfigSig(groupId),
       seenIds: new Set(),
+      itemsById: new Map(),
       memberQueue: [],
-      popularQueue: [],
-      freshQueue: [],
-      nextExploreFresh: false,
-      freshPickHigh: false,
+      streamAQueue: [],
+      streamBQueue: [],
+      ratioA: fs.ratioA,
+      altA,
+      altB,
+      exploreAccA: 50,
+      pickHighA: false,
+      pickHighB: false,
       rendered: [],
       subsContinuation: "",
-      searchStreams: queries.flatMap((query) => DIR_SEARCH_STREAMS.map(({ kind, params }) => ({ query, kind, params, continuation: "" }))),
+      searchStreams: queries.flatMap((query) => activeStreams.map(({ kind, params }) => ({ query, kind, params, continuation: "" }))),
       loadingMore: false,
     };
 
@@ -532,9 +708,11 @@
         ingestDirectionVideos(session, res?.videos || [], groupId, stream.kind);
       });
 
-      // Gather >= 20 clean videos before the single replaceChildren render.
-      for (let round = 0; round < 2 && queuedDirectionCount(session) < DIR_INITIAL_MIN; round++) {
-        if (!(await fetchNextDirectionStreams(session, groupId)) || reqSeq !== directionReqSeq || activeDirectionGroupId !== groupId) break;
+      // Gather >= 20 clean videos (and per-stream ratio quota for the initial 24-card batch) before rendering.
+      for (let round = 0; round < 2; round++) {
+        const deficit = getDirectionStreamDeficit(session, DIR_INITIAL_MIN, DIR_INITIAL_MAX);
+        if (!deficit.needSubs && !deficit.needA && !deficit.needB) break;
+        if (!(await fetchNextDirectionStreams(session, groupId, deficit)) || reqSeq !== directionReqSeq || activeDirectionGroupId !== groupId) break;
       }
       if (reqSeq !== directionReqSeq || activeDirectionGroupId !== groupId || !directionStageEl) return;
 
@@ -641,7 +819,9 @@
   const closeWorkspace = ({ updateUrl = true } = {}) => {
     const wasOpen = Boolean(activeWorkspaceId || wsRootEl);
     activeWorkspaceId = "";
+    wsAdvOpen = false;
     wsReqSeq++;
+    FeedControls.closeCardMenu();
     wsFeedSession = null;
     wsFeedKey = "";
     lastWsHeaderSig = "";
@@ -1070,6 +1250,24 @@
     );
   };
 
+  const renderWorkspaceAdvHost = () => {
+    const section = wsRootEl?.querySelector(".ytt-ws-adv-section");
+    if (!section) return;
+    const toggleBtn = section.querySelector(".ytt-ws-adv-toggle");
+    const host = section.querySelector(".ytt-ws-adv-host");
+    if (toggleBtn) {
+      toggleBtn.textContent = wsAdvOpen ? "收起高级 ▴" : "高级 ▾";
+      toggleBtn.classList.toggle("ytt-active", wsAdvOpen);
+      toggleBtn.setAttribute("aria-expanded", String(wsAdvOpen));
+    }
+    if (!host) return;
+    if (wsAdvOpen) {
+      if (!host.querySelector(".ytt-adv-panel")) host.replaceChildren(FeedControls.createAdvancedPanel());
+    } else if (host.children.length > 0) {
+      host.replaceChildren();
+    }
+  };
+
   const renderWorkspacePanelShell = () => {
     const host = wsRootEl?.querySelector(".ytt-ws-panel-host");
     if (!host) return;
@@ -1088,6 +1286,7 @@
       if (mInp && document.activeElement !== mInp && mInp.value !== wsMemberQuery) mInp.value = wsMemberQuery;
       const sInp = host.querySelector(".ytt-ws-sub-search");
       if (sInp && document.activeElement !== sInp && sInp.value !== wsSubQuery) sInp.value = wsSubQuery;
+      renderWorkspaceAdvHost();
       if (panelSig === lastWsPanelSig) return;
     }
     lastWsPanelSig = panelSig;
@@ -1145,6 +1344,31 @@
             el("div", { className: "ytt-ws-kw-head" }, el("span", { className: "ytt-ws-section-label", textContent: "首页方向词配置" }), kwForm),
             el("div", { className: "ytt-ws-keywords-body" }),
           ),
+          el(
+            "div", { className: "ytt-ws-adv-section" },
+            el(
+              "div",
+              { className: "ytt-ws-adv-head" },
+              el(
+                "div",
+                { className: "ytt-ws-adv-title-wrap" },
+                el("span", { className: "ytt-ws-section-label", textContent: "推荐流高级设置" }),
+                el("span", { className: "ytt-ws-muted", textContent: "所有分组共用" }),
+              ),
+              el("button", {
+                type: "button",
+                className: "ytt-ws-btn ytt-ws-btn-sm ytt-ws-adv-toggle",
+                dataset: { yttAdvToggle: "workspace" },
+                "aria-expanded": "false",
+                textContent: "高级 ▾",
+                onClick: () => {
+                  wsAdvOpen = !wsAdvOpen;
+                  renderWorkspaceAdvHost();
+                },
+              }),
+            ),
+            el("div", { className: "ytt-ws-adv-host" }),
+          ),
           el("div", { className: "ytt-ws-group-ops" }),
         ),
       );
@@ -1153,6 +1377,7 @@
     renderWorkspaceMemberList();
     renderWorkspaceBatchList();
     renderWorkspaceKeywords();
+    renderWorkspaceAdvHost();
     renderWorkspaceGroupOps();
   };
 
@@ -1174,20 +1399,59 @@
     return results;
   };
 
-  const filterPureMemberVideos = (videos, targetId, seenIds, coveredChannelKeys, { allowTitleFallback = true } = {}) => {
+  const mergeDuplicateWorkspaceVideo = (session, raw, activeLists = []) => {
+    const existing = session.itemsById.get(raw.videoId);
+    if (!existing) return;
+    if (!existing.feedbackToken && raw.feedbackToken) existing.feedbackToken = raw.feedbackToken;
+    const incomingPct = Math.min(100, Math.max(0, Math.round(Number(raw.watchedPercent) || 0)));
+    if (incomingPct <= (Number(existing.watchedPercent) || 0)) return;
+    existing.watchedPercent = incomingPct;
+    if (FeedControls.shouldHideByWatched(existing)) {
+      session.itemsById.delete(raw.videoId);
+      removeFromList(session.pendingRender, existing);
+      for (const list of activeLists) removeFromList(list, existing);
+      if (wsRootEl && activeWorkspaceId === session.targetId) {
+        let removed = 0;
+        for (const card of wsRootEl.querySelectorAll(".ytt-video-card")) {
+          if (card.dataset.videoId === raw.videoId) { card.remove(); removed++; }
+        }
+        if (removed > 0) {
+          wsVideoCount = Math.max(0, wsVideoCount - removed);
+          updateWorkspaceStatsText();
+        }
+      }
+    } else if (wsRootEl && activeWorkspaceId === session.targetId) {
+      syncRenderedCardProgress(wsRootEl, raw.videoId, incomingPct);
+    }
+  };
+
+  const filterPureMemberVideos = (videos, targetId, session, { allowTitleFallback = true, activeLists = [] } = {}) => {
+    const { seenIds, coveredChannelKeys } = session;
     const allowedKeys = YTTGroups.getFilterKeys(state, targetId);
     const handlelessMap = YTTGroups.getHandlelessTitleMap(state, targetId);
     const learnedPairs = [];
     const matched = [];
     for (const raw of videos || []) {
-      if (isVideoBlocked(raw) || seenIds.has(raw.videoId)) continue;
+      if (!raw?.videoId) continue;
+      if (seenIds.has(raw.videoId)) {
+        mergeDuplicateWorkspaceVideo(session, raw, activeLists);
+        continue;
+      }
+      // Record watched-filtered IDs in seenIds so progress-less channel backfill duplicates cannot reappear.
+      if (FeedControls.shouldHideByWatched(raw)) {
+        seenIds.add(raw.videoId);
+        continue;
+      }
+      if (isVideoBlocked(raw) || FeedControls.isVideoHidden(raw)) continue;
       const m = matchMemberChannel(raw, allowedKeys, handlelessMap, learnedPairs, { allowTitleFallback });
       if (!m.matched) continue;
       seenIds.add(raw.videoId);
       if (m.matchedChannelKey) coveredChannelKeys.add(m.matchedChannelKey);
       const storedCh = YTTGroups.findChannel(state, m.matchedChannelKey) || YTTGroups.findChannel(state, { key: raw.channelKey, handle: raw.channelHandle, channelId: raw.channelId });
       if (storedCh) coveredChannelKeys.add(storedCh.key);
-      matched.push({ ...raw, isMember: true });
+      const item = { ...raw, isMember: true };
+      session.itemsById.set(raw.videoId, item);
+      matched.push(item);
     }
     if (learnedPairs.length > 0) YTTGroups.learnChannelHandles(learnedPairs);
     return matched;
@@ -1195,7 +1459,7 @@
 
   // Unified channel backfill for both initial uncovered channels and per-channel continuations;
   // validates every returned video's author against the workspace's group members.
-  const fetchChannelBackfillBatch = async (session, targetId, entries) => {
+  const fetchChannelBackfillBatch = async (session, targetId, entries, activeLists = []) => {
     if (entries.length === 0) return [];
     const learnedPairs = [];
     const responses = await runBoundedPool(entries, 4, ({ ch, continuation }) =>
@@ -1222,7 +1486,7 @@
         learnedPairs.push({ key: ch.key, handle: meta.channelHandle, byTitle: false });
       }
       if (res.continuation) session.channelContinuations.push({ ch, continuation: res.continuation });
-      collected.push(...filterPureMemberVideos(res.videos, targetId, session.seenIds, session.coveredChannelKeys, { allowTitleFallback: false }));
+      collected.push(...filterPureMemberVideos(res.videos, targetId, session, { allowTitleFallback: false, activeLists: [...activeLists, collected] }));
     });
     if (learnedPairs.length > 0) YTTGroups.learnChannelHandles(learnedPairs);
     return collected;
@@ -1247,17 +1511,17 @@
         const more = await innertube("fetchMoreSubscriptions", { continuation: cont }).catch(() => ({ videos: [], continuation: "" }));
         if (reqSeq !== wsReqSeq || activeWorkspaceId !== targetId) return;
         session.subsContinuation = more.continuation || "";
-        newlyFetched.push(...filterPureMemberVideos(more.videos, targetId, session.seenIds, session.coveredChannelKeys, { allowTitleFallback: true }));
+        newlyFetched.push(...filterPureMemberVideos(more.videos, targetId, session, { allowTitleFallback: true, activeLists: [newlyFetched] }));
       }
       if (newlyFetched.length + session.pendingRender.length < WS_PAGE_SIZE && session.uncoveredQueue.length > 0) {
         const entries = session.uncoveredQueue.splice(0, 6).map((ch) => ({ ch }));
-        const backfilled = await fetchChannelBackfillBatch(session, targetId, entries);
+        const backfilled = await fetchChannelBackfillBatch(session, targetId, entries, [newlyFetched]);
         if (reqSeq !== wsReqSeq || activeWorkspaceId !== targetId) return;
         newlyFetched.push(...backfilled);
       }
       if (newlyFetched.length + session.pendingRender.length < WS_PAGE_SIZE && session.channelContinuations.length > 0) {
         const batchConts = session.channelContinuations.splice(0, 4);
-        const moreCh = await fetchChannelBackfillBatch(session, targetId, batchConts);
+        const moreCh = await fetchChannelBackfillBatch(session, targetId, batchConts, [newlyFetched]);
         if (reqSeq !== wsReqSeq || activeWorkspaceId !== targetId) return;
         newlyFetched.push(...moreCh);
       }
@@ -1287,7 +1551,7 @@
   };
 
   const buildWorkspaceFeedKey = (targetId) =>
-    `${targetId}|${YTTGroups.getGroupChannels(state, targetId).map((c) => c.key).join(",")}|${blockWordsSig}|${hideShortsSetting}|${hideListsSetting}`;
+    `${targetId}|${YTTGroups.getGroupChannels(state, targetId).map((c) => c.key).join(",")}|${blockWordsSig}|${hideShortsSetting}|${hideListsSetting}|${FeedControls.getSettings().watchedRule}`;
 
   const loadWorkspaceFeed = async (targetId) => {
     if (!wsRootEl || activeWorkspaceId !== targetId) return;
@@ -1315,7 +1579,7 @@
     renderSkeletonCards(grid, 8);
     footer.textContent = "";
     const session = {
-      targetId, seenIds: new Set(), coveredChannelKeys: new Set(), subsContinuation: "",
+      targetId, seenIds: new Set(), itemsById: new Map(), coveredChannelKeys: new Set(), subsContinuation: "",
       uncoveredQueue: [], channelContinuations: [], pendingRender: [], loadingMore: false,
     };
 
@@ -1324,13 +1588,13 @@
       const subsRes = await innertube("getSubscriptionsFeed", { pages: 2 }).catch(() => ({ videos: [], continuation: "" }));
       if (reqSeq !== wsReqSeq || activeWorkspaceId !== targetId) return;
       session.subsContinuation = subsRes?.continuation || "";
-      const fromSubs = filterPureMemberVideos(subsRes?.videos || [], targetId, session.seenIds, session.coveredChannelKeys, { allowTitleFallback: true });
+      const fromSubs = filterPureMemberVideos(subsRes?.videos || [], targetId, session, { allowTitleFallback: true });
 
       const uncovered = groupChannels.filter((ch) => !session.coveredChannelKeys.has(ch.key));
       session.uncoveredQueue = uncovered.slice(6);
       let backfilled = [];
-      if (uncovered.length > 0) backfilled = await fetchChannelBackfillBatch(session, targetId, uncovered.slice(0, 6).map((ch) => ({ ch })));
-      else if (fromSubs.length < 16) backfilled = await fetchChannelBackfillBatch(session, targetId, groupChannels.slice(0, 4).map((ch) => ({ ch })));
+      if (uncovered.length > 0) backfilled = await fetchChannelBackfillBatch(session, targetId, uncovered.slice(0, 6).map((ch) => ({ ch })), [fromSubs]);
+      else if (fromSubs.length < 16) backfilled = await fetchChannelBackfillBatch(session, targetId, groupChannels.slice(0, 4).map((ch) => ({ ch })), [fromSubs]);
       if (reqSeq !== wsReqSeq || activeWorkspaceId !== targetId || !wsRootEl) return;
 
       const combined = [...fromSubs, ...backfilled];
@@ -1445,7 +1709,7 @@
         ensureWorkspaceMounted(homeBrowse);
         renderWorkspaceChrome();
         const nextFeedKey = buildWorkspaceFeedKey(activeWorkspaceId);
-        const gridEmptyWithSession = Boolean(wsFeedSession?.seenIds.size > 0 && !wsRootEl?.querySelector(".ytt-video-card"));
+        const gridEmptyWithSession = Boolean(wsFeedSession && wsVideoCount > 0 && !wsRootEl?.querySelector(".ytt-video-card"));
         if (nextFeedKey !== wsFeedKey || gridEmptyWithSession) loadWorkspaceFeed(activeWorkspaceId);
         else if (!wasConnected && wsFeedSession) attachWorkspaceSentinel(activeWorkspaceId);
       }
@@ -1501,8 +1765,96 @@
 
   const isOwnNode = (node) => {
     const elNode = node?.nodeType === 1 ? node : node?.parentElement;
-    return Boolean(elNode?.closest?.("#ytt-direction-stage, #ytt-group-workspace, .ytt-native-chip, .ytt-group-menu, #ytt-guide-groups"));
+    return Boolean(elNode?.closest?.("#ytt-direction-stage, #ytt-group-workspace, .ytt-native-chip, .ytt-group-menu, .ytt-card-menu, .ytt-feed-toast, #ytt-guide-groups"));
   };
+
+  const pruneHiddenVideosInPlace = (videoIds) => {
+    const idSet = new Set(videoIds);
+    if (idSet.size === 0) return;
+    for (const session of directionSessions.values()) {
+      session.rendered = session.rendered.filter((v) => !idSet.has(v.videoId));
+      session.memberQueue = session.memberQueue.filter((v) => !idSet.has(v.videoId));
+      session.streamAQueue = session.streamAQueue.filter((v) => !idSet.has(v.videoId));
+      session.streamBQueue = session.streamBQueue.filter((v) => !idSet.has(v.videoId));
+    }
+    if (directionStageEl) {
+      for (const card of directionStageEl.querySelectorAll(".ytt-video-card")) {
+        if (idSet.has(card.dataset.videoId)) card.remove();
+      }
+    }
+    if (wsFeedSession) {
+      wsFeedSession.pendingRender = wsFeedSession.pendingRender.filter((v) => !idSet.has(v.videoId));
+    }
+    if (wsRootEl) {
+      let removed = 0;
+      for (const card of wsRootEl.querySelectorAll(".ytt-video-card")) {
+        if (idSet.has(card.dataset.videoId)) {
+          card.remove();
+          removed++;
+        }
+      }
+      if (removed > 0) {
+        wsVideoCount = Math.max(0, wsVideoCount - removed);
+        updateWorkspaceStatsText();
+      }
+    }
+  };
+
+  const pruneBlockedChannelsInPlace = (channels) => {
+    const keySet = new Set();
+    for (const ch of channels || []) {
+      for (const k of [ch?.key, ch?.handle, ch?.channelId]) if (k) keySet.add(k);
+    }
+    if (keySet.size === 0) return;
+    const matchesChannel = (v) =>
+      !v.isMember && Boolean((v.channelKey && keySet.has(v.channelKey)) || (v.channelHandle && keySet.has(v.channelHandle)) || (v.channelId && keySet.has(v.channelId)));
+
+    for (const session of directionSessions.values()) {
+      session.rendered = session.rendered.filter((v) => !matchesChannel(v));
+      session.streamAQueue = session.streamAQueue.filter((v) => !matchesChannel(v));
+      session.streamBQueue = session.streamBQueue.filter((v) => !matchesChannel(v));
+    }
+    if (directionStageEl) {
+      for (const card of directionStageEl.querySelectorAll(".ytt-video-card")) {
+        if (card.dataset.member === "true") continue;
+        if (
+          (card.dataset.channelKey && keySet.has(card.dataset.channelKey)) ||
+          (card.dataset.channelHandle && keySet.has(card.dataset.channelHandle)) ||
+          (card.dataset.channelId && keySet.has(card.dataset.channelId))
+        ) {
+          card.remove();
+        }
+      }
+    }
+  };
+
+  FeedControls.subscribe(({ settingsChanged, feedbackDiff }) => {
+    let reloadDir = false;
+    let reloadWs = false;
+
+    if (settingsChanged) {
+      invalidateDirectionCache();
+      if (activeDirectionGroupId) reloadDir = true;
+      if (activeWorkspaceId && buildWorkspaceFeedKey(activeWorkspaceId) !== wsFeedKey) reloadWs = true;
+    }
+
+    if (feedbackDiff) {
+      if (feedbackDiff.removedHidden.length > 0) {
+        invalidateDirectionCache();
+        if (activeDirectionGroupId) reloadDir = true;
+        if (activeWorkspaceId) reloadWs = true;
+      } else if (feedbackDiff.removedBlocked.length > 0) {
+        invalidateDirectionCache();
+        if (activeDirectionGroupId) reloadDir = true;
+      } else {
+        if (feedbackDiff.addedHidden.length > 0) pruneHiddenVideosInPlace(feedbackDiff.addedHidden);
+        if (feedbackDiff.addedBlocked.length > 0) pruneBlockedChannelsInPlace(feedbackDiff.addedBlocked);
+      }
+    }
+
+    if (reloadDir) reloadActiveDirectionStage();
+    if (reloadWs && activeWorkspaceId) loadWorkspaceFeed(activeWorkspaceId);
+  });
 
   const domObserver = new MutationObserver((records) => {
     for (const r of records) {

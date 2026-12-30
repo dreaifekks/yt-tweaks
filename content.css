@@ -75,9 +75,11 @@ ytd-app:has(#ytt-group-workspace) #frosted-glass {
   opacity: 1;
 }
 
-/* Shared light/dark theme tokens for all channel-group UI surfaces (groups.js & groups-view.js). */
+/* Shared light/dark theme tokens for all channel-group UI surfaces (groups.js, groups-feed-controls.js & groups-view.js). */
 .ytt-group-btn,
 .ytt-group-menu,
+.ytt-card-menu,
+.ytt-feed-toast,
 #ytt-guide-groups,
 .ytt-native-chip,
 [data-ytt-native-dimmed],
@@ -102,6 +104,8 @@ ytd-app:has(#ytt-group-workspace) #frosted-glass {
 
 html[dark] .ytt-group-btn,
 html[dark] .ytt-group-menu,
+html[dark] .ytt-card-menu,
+html[dark] .ytt-feed-toast,
 html[dark] #ytt-guide-groups,
 html[dark] .ytt-native-chip,
 html[dark] [data-ytt-native-dimmed],
@@ -125,6 +129,8 @@ html[dark] #ytt-group-workspace {
 @media (prefers-color-scheme: dark) {
   html:not([dark]):not([system-icons]) .ytt-group-btn,
   html:not([dark]):not([system-icons]) .ytt-group-menu,
+  html:not([dark]):not([system-icons]) .ytt-card-menu,
+  html:not([dark]):not([system-icons]) .ytt-feed-toast,
   html:not([dark]):not([system-icons]) #ytt-guide-groups,
   html:not([dark]):not([system-icons]) .ytt-native-chip,
   html:not([dark]):not([system-icons]) [data-ytt-native-dimmed],
@@ -679,7 +685,8 @@ html[dark] .ytt-native-chip.ytt-active {
 .ytt-card-duration {
   position: absolute;
   right: 6px;
-  bottom: 6px;
+  bottom: 7px;
+  z-index: 3;
   padding: 2px 5px;
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.8);
@@ -691,6 +698,22 @@ html[dark] .ytt-native-chip.ytt-active {
 
 .ytt-card-duration.ytt-card-live {
   background: #c00;
+}
+
+.ytt-card-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+}
+
+.ytt-card-progress-fill {
+  height: 100%;
+  background: #ff0000;
 }
 
 .ytt-card-member-badge {
@@ -710,9 +733,93 @@ html[dark] .ytt-native-chip.ytt-active {
 .ytt-card-body {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 10px;
   margin-top: 10px;
   min-width: 0;
+}
+
+.ytt-card-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -2px -6px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ytt-dim);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ytt-card-menu-btn:hover,
+.ytt-card-menu-btn[aria-expanded="true"] {
+  background: var(--ytt-hover);
+  color: var(--ytt-text);
+}
+
+.ytt-card-menu {
+  position: fixed;
+  z-index: 2650;
+  min-width: 176px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 12px;
+  background-color: var(--ytt-menu-base);
+  background-image: linear-gradient(var(--ytt-menu-bg), var(--ytt-menu-bg));
+  color: var(--ytt-text);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.28);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.ytt-card-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ytt-text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ytt-card-menu-item:hover {
+  background: var(--ytt-hover);
+}
+
+.ytt-feed-toast {
+  position: fixed;
+  left: 24px;
+  bottom: 24px;
+  z-index: 2700;
+  max-width: min(360px, calc(100vw - 48px));
+  padding: 10px 16px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 10px;
+  background: #212121;
+  color: #fff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.ytt-feed-toast.ytt-show {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .ytt-card-avatar-link {
@@ -1373,4 +1480,247 @@ html[dark] .ytt-native-chip.ytt-active {
 
 .ytt-ws-new-group-input {
   width: 160px;
+}
+
+/* ---- Home direction stage compact header & shared Advanced feed panel ---------------- */
+
+.ytt-dir-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
+.ytt-dir-adv-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 14px;
+  background: var(--ytt-chip-bg);
+  color: var(--ytt-text);
+  font: 500 12px / 1 inherit;
+  cursor: pointer;
+}
+
+.ytt-dir-adv-toggle:hover {
+  background: var(--ytt-hover);
+}
+
+.ytt-dir-adv-toggle.ytt-active {
+  background: var(--ytt-text);
+  border-color: var(--ytt-text);
+  color: var(--ytt-inv-text);
+}
+
+.ytt-dir-adv-host:not(:empty) {
+  margin-bottom: 14px;
+}
+
+.ytt-ws-adv-section {
+  padding: 12px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 12px;
+  background-color: var(--ytt-menu-base);
+  background-image: linear-gradient(var(--ytt-menu-bg), var(--ytt-menu-bg));
+}
+
+.ytt-ws-adv-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ytt-ws-adv-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ytt-ws-adv-host:not(:empty) {
+  margin-top: 10px;
+}
+
+.ytt-adv-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 12px;
+  background: var(--ytt-chip-bg);
+  color: var(--ytt-text);
+  font-size: 12px;
+}
+
+.ytt-ws-adv-host .ytt-adv-panel {
+  padding: 10px 12px;
+}
+
+.ytt-adv-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.ytt-adv-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ytt-adv-label {
+  color: var(--ytt-dim);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ytt-adv-select,
+.ytt-adv-input {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 7px;
+  background-color: var(--ytt-menu-base);
+  background-image: linear-gradient(var(--ytt-menu-bg), var(--ytt-menu-bg));
+  color: var(--ytt-text);
+  font: 12px / 1.2 inherit;
+  outline: none;
+}
+
+.ytt-adv-select {
+  cursor: pointer;
+}
+
+.ytt-adv-input {
+  width: 112px;
+}
+
+.ytt-adv-select:focus,
+.ytt-adv-input:focus {
+  border-color: var(--ytt-accent);
+}
+
+.ytt-adv-range {
+  width: 110px;
+  margin: 0;
+  accent-color: var(--ytt-accent);
+  cursor: pointer;
+}
+
+.ytt-adv-ratio-label {
+  min-width: 90px;
+  color: var(--ytt-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ytt-adv-sep {
+  color: var(--ytt-dim);
+}
+
+.ytt-adv-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ytt-text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ytt-adv-check input {
+  margin: 0;
+  accent-color: var(--ytt-accent);
+}
+
+.ytt-adv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 7px;
+  background-color: var(--ytt-menu-base);
+  background-image: linear-gradient(var(--ytt-menu-bg), var(--ytt-menu-bg));
+  color: var(--ytt-text);
+  font: 500 12px / 1 inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ytt-adv-btn:hover {
+  background: var(--ytt-hover);
+}
+
+.ytt-adv-feedback-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ytt-line);
+}
+
+.ytt-adv-feedback-row[hidden] {
+  display: none;
+}
+
+.ytt-blocked-ch-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ytt-blocked-ch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 4px 0 9px;
+  border: 1px solid var(--ytt-line);
+  border-radius: 12px;
+  background-color: var(--ytt-menu-base);
+  background-image: linear-gradient(var(--ytt-menu-bg), var(--ytt-menu-bg));
+  color: var(--ytt-text);
+  font-size: 12px;
+}
+
+.ytt-blocked-ch-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ytt-blocked-ch-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ytt-dim);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ytt-blocked-ch-remove:hover {
+  background: var(--ytt-hover);
+  color: var(--ytt-danger);
 }

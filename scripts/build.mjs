@@ -14,6 +14,7 @@ const FILES = [
   "filter.js",
   "groups-store.js",
   "groups.js",
+  "groups-feed-controls.js",
   "groups-view.js",
   "groups-innertube.js",
   "grid.js",

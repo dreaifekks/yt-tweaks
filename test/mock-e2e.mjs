@@ -254,22 +254,90 @@ ${GUIDE_HTML}
 // ---- Mock InnerTube 2026 payload builders (lockupViewModel + videoRenderer) -----------
 const innertubeLog = [];
 
-const makeLockupItem = ({ videoId, title, channelName, channelId, handle, duration = "12:30", views = "2.4万次观看", published = "1天前", contentType = "LOCKUP_CONTENT_TYPE_VIDEO", badgeStyle = "", urlPrefix = "/watch?v=", withAvatar = true, playlistId = "" }) => {
+const makeLockupItem = ({ videoId, title, channelName, channelId, handle, duration = "12:30", views = "2.4万次观看", published = "1天前", contentType = "LOCKUP_CONTENT_TYPE_VIDEO", badgeStyle = "", urlPrefix = "/watch?v=", withAvatar = true, playlistId = "", singleRowMeta = false, watchedPercent = 0, feedbackToken = "" }) => {
   const tapUrl = urlPrefix === "/shorts/" ? `/shorts/${videoId}` : playlistId ? `/watch?v=${videoId}&list=${playlistId}` : `/watch?v=${videoId}`;
   const onTapCmd =
     urlPrefix === "/shorts/"
       ? { commandMetadata: { webCommandMetadata: { url: tapUrl } }, reelWatchEndpoint: { videoId } }
       : { commandMetadata: { webCommandMetadata: { url: tapUrl } }, watchEndpoint: playlistId ? { videoId, playlistId } : { videoId } };
+  const bareViews = String(views || "").replace(/次观看| views$/i, "").trim();
   const metadataRows = withAvatar
-    ? [
-        { metadataParts: [{ text: { content: channelName } }] },
-        { metadataParts: [{ text: { content: views } }, { text: { content: published } }] },
-      ]
+    ? singleRowMeta
+      ? [
+          {
+            metadataParts: [
+              { text: { content: channelName } },
+              {
+                leadingIcon: { sources: [{ clientResource: { imageName: "EYE" } }] },
+                accessibilityLabel: views,
+                text: { content: bareViews },
+              },
+              { text: { content: published } },
+            ],
+          },
+        ]
+      : [
+          { metadataParts: [{ text: { content: channelName } }] },
+          { metadataParts: [{ text: { content: views } }, { text: { content: published } }] },
+        ]
     : [{ metadataParts: [{ text: { content: views } }, { text: { content: published } }] }];
   const lockupMeta = {
     title: { content: title },
     metadata: { contentMetadataViewModel: { metadataRows } },
   };
+  if (feedbackToken) {
+    lockupMeta.menuButton = {
+      buttonViewModel: {
+        onTap: {
+          innertubeCommand: {
+            showSheetCommand: {
+              panelLoadingStrategy: {
+                inlineContent: {
+                  sheetViewModel: {
+                    content: {
+                      listViewModel: {
+                        listItems: [
+                          {
+                            listItemViewModel: {
+                              title: { content: "不推荐此频道" },
+                              rendererContext: {
+                                commandContext: {
+                                  onTap: {
+                                    serialCommand: {
+                                      commands: [{ innertubeCommand: { feedbackEndpoint: { feedbackToken: `dont_rec_${videoId}` } } }],
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                          {
+                            listItemViewModel: {
+                              // Match real YouTube FEsubscriptions menu label ("隐藏" without NOT_INTERESTED icon).
+                              title: { content: "隐藏" },
+                              rendererContext: {
+                                commandContext: {
+                                  onTap: {
+                                    serialCommand: {
+                                      commands: [{ innertubeCommand: { feedbackEndpoint: { feedbackToken } } }],
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+  }
   if (withAvatar) {
     lockupMeta.image = {
       decoratedAvatarViewModel: {
@@ -287,6 +355,12 @@ const makeLockupItem = ({ videoId, title, channelName, channelId, handle, durati
       },
     };
   }
+  const bottomOverlay = {
+    badges: [{ thumbnailBadgeViewModel: { text: duration, badgeStyle: badgeStyle || "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT" } }],
+  };
+  if (watchedPercent > 0) {
+    bottomOverlay.progressBar = { thumbnailOverlayProgressBarViewModel: { startPercent: watchedPercent } };
+  }
   return {
     richItemRenderer: {
       content: {
@@ -297,13 +371,7 @@ const makeLockupItem = ({ videoId, title, channelName, channelId, handle, durati
           contentImage: {
             thumbnailViewModel: {
               image: { sources: [{ url: `https://example.com/${videoId}-thumb.jpg` }] },
-              overlays: [
-                {
-                  thumbnailBottomOverlayViewModel: {
-                    badges: [{ thumbnailBadgeViewModel: { text: duration, badgeStyle: badgeStyle || "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT" } }],
-                  },
-                },
-              ],
+              overlays: [{ thumbnailBottomOverlayViewModel: bottomOverlay }],
             },
           },
           metadata: { lockupMetadataViewModel: lockupMeta },
@@ -313,38 +381,55 @@ const makeLockupItem = ({ videoId, title, channelName, channelId, handle, durati
   };
 };
 
-const makeVideoRendererItem = ({ videoId, title, channelName, channelId, handle, duration = "15:20", views = "8.1万次观看", published = "3天前", urlPrefix = "/watch?v=", playlistId = "" }) => {
+const makeVideoRendererItem = ({ videoId, title, channelName, channelId, handle, duration = "15:20", views = "8.1万次观看", published = "3天前", urlPrefix = "/watch?v=", playlistId = "", watchedPercent = 0, feedbackToken = "", feedbackLabel = "不感兴趣", feedbackIcon = "NOT_INTERESTED" }) => {
   const navUrl = urlPrefix === "/shorts/" ? `/shorts/${videoId}` : playlistId ? `/watch?v=${videoId}&list=${playlistId}` : `/watch?v=${videoId}`;
-  return {
-    videoRenderer: {
-      videoId,
-      title: { runs: [{ text: title }] },
-      thumbnail: { thumbnails: [{ url: `https://example.com/${videoId}-vr.jpg` }] },
-      lengthText: { simpleText: duration },
-      shortViewCountText: { simpleText: views },
-      publishedTimeText: { simpleText: published },
-      navigationEndpoint:
-        urlPrefix === "/shorts/"
-          ? { commandMetadata: { webCommandMetadata: { url: navUrl } }, reelWatchEndpoint: { videoId } }
-          : { commandMetadata: { webCommandMetadata: { url: navUrl } }, watchEndpoint: playlistId ? { videoId, playlistId } : { videoId } },
-      ownerText: {
-        runs: [
+  const vr = {
+    videoId,
+    title: { runs: [{ text: title }] },
+    thumbnail: { thumbnails: [{ url: `https://example.com/${videoId}-vr.jpg` }] },
+    lengthText: { simpleText: duration },
+    shortViewCountText: { simpleText: views },
+    publishedTimeText: { simpleText: published },
+    navigationEndpoint:
+      urlPrefix === "/shorts/"
+        ? { commandMetadata: { webCommandMetadata: { url: navUrl } }, reelWatchEndpoint: { videoId } }
+        : { commandMetadata: { webCommandMetadata: { url: navUrl } }, watchEndpoint: playlistId ? { videoId, playlistId } : { videoId } },
+    ownerText: {
+      runs: [
+        {
+          text: channelName,
+          navigationEndpoint: {
+            commandMetadata: { webCommandMetadata: { url: handle || `/channel/${channelId}` } },
+            browseEndpoint: { browseId: channelId || "", canonicalBaseUrl: handle || "" },
+          },
+        },
+      ],
+    },
+    channelThumbnailSupportedRenderers: {
+      channelThumbnailWithLinkRenderer: {
+        thumbnail: { thumbnails: [{ url: `https://example.com/${videoId}-ch.jpg` }] },
+      },
+    },
+  };
+  if (watchedPercent > 0) {
+    vr.thumbnailOverlays = [{ thumbnailOverlayResumePlaybackRenderer: { percentDurationWatched: watchedPercent } }];
+  }
+  if (feedbackToken) {
+    vr.menu = {
+      menuRenderer: {
+        items: [
           {
-            text: channelName,
-            navigationEndpoint: {
-              commandMetadata: { webCommandMetadata: { url: handle || `/channel/${channelId}` } },
-              browseEndpoint: { browseId: channelId || "", canonicalBaseUrl: handle || "" },
+            menuServiceItemRenderer: {
+              text: { runs: [{ text: feedbackLabel }] },
+              icon: { iconType: feedbackIcon },
+              serviceEndpoint: { feedbackEndpoint: { feedbackToken } },
             },
           },
         ],
       },
-      channelThumbnailSupportedRenderers: {
-        channelThumbnailWithLinkRenderer: {
-          thumbnail: { thumbnails: [{ url: `https://example.com/${videoId}-ch.jpg` }] },
-        },
-      },
-    },
-  };
+    };
+  }
+  return { videoRenderer: vr };
 };
 
 const makeContItem = (token) => ({
@@ -352,8 +437,13 @@ const makeContItem = (token) => ({
 });
 
 const SUBS_PAGE_1_ITEMS = [
-  makeLockupItem({ videoId: "sub_gal_1", title: "Gal Sub 2026 Review Ep 1", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "18:45" }),
-  makeLockupItem({ videoId: "sub_gal_2", title: "Gal Sub Visual Novel Deep Dive", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "24:10" }),
+  makeLockupItem({ videoId: "sub_gal_1", title: "Gal Sub 2026 Review Ep 1", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "18:45", singleRowMeta: true, views: "367次观看", published: "2小时前", feedbackToken: "tok_sub_gal_1" }),
+  makeLockupItem({ videoId: "sub_gal_2", title: "Gal Sub Visual Novel Deep Dive", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "24:10", watchedPercent: 40 }),
+  makeLockupItem({ videoId: "sub_gal_watched_100", title: "Gal Sub Already Finished Ep", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "31:00", singleRowMeta: true, views: "1.2万次观看", published: "5天前", watchedPercent: 100 }),
+  // Progress-less FEsubscriptions item whose /search duplicate carries 95% watched progress: must still be filtered under hide_85/hide_any and show 95% bar + member badge under show_all.
+  makeLockupItem({ videoId: "sub_gal_late_w95", title: "Gal Sub Watched on Search Only", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "19:20", singleRowMeta: true, views: "4,200次观看", published: "1天前", watchedPercent: 0 }),
+  // Watched-100% video of Gal LowFreq Archive: must stay excluded even when channel backfill omits progress.
+  makeLockupItem({ videoId: "lowfreq_watched_100", title: "Gal LowFreq Already Watched", channelName: "Gal LowFreq Archive", channelId: "UCGALLOWFREQ0000000001", handle: "/@gal_lowfreq", duration: "25:00", watchedPercent: 100 }),
   makeLockupItem({ videoId: "sub_gal_3", title: "VN Music OST Commentary", channelName: "Gal Sub Two", channelId: "UCGALSUB00000000000002", handle: "/@gal_sub2", duration: "14:05" }),
   // Noise inside FEsubscriptions that MUST be filtered out (Short <60s & Playlist).
   makeLockupItem({ videoId: "sub_gal_short", title: "Gal Short Clip", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "0:42", badgeStyle: "THUMBNAIL_OVERLAY_BADGE_STYLE_SHORTS", urlPrefix: "/shorts/" }),
@@ -379,6 +469,9 @@ const SUBS_PAGE_2_ITEMS = [
   makeLockupItem({ videoId: "sub_gal_p2_2", title: "Gal Sub Two Page 2 Soundtrack", channelName: "Gal Sub Two", channelId: "UCGALSUB00000000000002", handle: "/@gal_sub2", duration: "15:50" }),
   makeLockupItem({ videoId: "sub_other_p2", title: "Garden Pruning Tips", channelName: "Garden Life", channelId: "UCGARDEN00000000000001", handle: "/@garden_life", duration: "12:10" }),
 ];
+
+let mockFailWatchLater = false;
+let mockFailFeedbackStatus = 0;
 
 const handleInnerTube = (pathname, req, body) => {
   innertubeLog.push({ endpoint: pathname, headers: { ...req.headers }, body });
@@ -493,6 +586,9 @@ const handleInnerTube = (pathname, req, body) => {
       const items = [
         makeLockupItem({ videoId: `${meta.prefix}_v1`, title: `${meta.title} Backfill Video 1`, withAvatar: false, duration: "20:15" }),
         makeLockupItem({ videoId: `${meta.prefix}_v2`, title: `${meta.title} Backfill Video 2`, withAvatar: false, duration: "18:05" }),
+        ...(bid === "UCGALLOWFREQ0000000001"
+          ? [makeLockupItem({ videoId: "lowfreq_watched_100", title: "Gal LowFreq Already Watched (Backfill No Progress)", withAvatar: false, duration: "25:00" })]
+          : []),
         makeLockupItem({ videoId: `${meta.prefix}_short`, title: `${meta.title} Short`, withAvatar: false, duration: "0:30" }),
         // Foreign collab video with explicit author & channel-recommendation lockup must never leak into workspace.
         makeLockupItem({ videoId: "foreign_collab_v1", title: "Foreign Collab Featured", channelName: "Foreign Collab", channelId: "UCFOREIGN0000000000001", handle: "/@foreign_collab", withAvatar: true, duration: "14:00" }),
@@ -527,6 +623,14 @@ const handleInnerTube = (pathname, req, body) => {
     }
   }
 
+  if (pathname === "/youtubei/v1/browse/edit_playlist") {
+    return mockFailWatchLater ? { status: "STATUS_FAILED" } : { status: "STATUS_SUCCEEDED" };
+  }
+
+  if (pathname === "/youtubei/v1/feedback") {
+    return { feedbackResponses: [{ isProcessed: true }] };
+  }
+
   if (pathname === "/youtubei/v1/search") {
     if (body?.continuation) {
       const m = /^search_p(\d+)_(.+)$/.exec(body.continuation);
@@ -551,29 +655,51 @@ const handleInnerTube = (pathname, req, body) => {
     }
 
     const q = String(body?.query || "default");
-    // Direction search runs a "popular" (sp=CAM=) and a "fresh" (sp=EgIIBA==) stream per query.
-    const kind = body?.params === "CAM=" ? "pop" : body?.params === "EgIIBA==" ? "fresh" : "rel";
+    const spKindMap = {
+      "EgIIBA==": "fresh",
+      CAMSAggE: "pop",
+      "EgIIAw==": "relw",
+      CAMSAggD: "vieww",
+      "EgIIBQ==": "rely",
+      CAMSAggF: "viewy",
+      "CAM=": "viewa",
+    };
+    const kind = spKindMap[body?.params || ""] || "rela";
+    const isRel = kind === "fresh" || kind.startsWith("rel");
     const slug = `${kind}${createHash("md5").update(q).digest("hex").slice(0, 6)}`;
     const items = [
       // Intentional duplicate of FEsubscriptions video to verify deduplication keeps member badge.
       makeVideoRendererItem({ videoId: "sub_gal_1", title: "Gal Sub 2026 Review Ep 1 (Search Dup)", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "18:45" }),
+      // Progress-less /search duplicate of a 100%-watched FEsubscriptions video must still stay hidden.
+      makeVideoRendererItem({ videoId: "sub_gal_watched_100", title: "Gal Sub Already Finished Ep (Search Dup)", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "31:00" }),
+      // /search duplicate carrying 95% watched progress for a progress-less FEsubscriptions member video.
+      makeVideoRendererItem({ videoId: "sub_gal_late_w95", title: "Gal Sub Watched on Search Only (Search Dup)", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "19:20", watchedPercent: 95 }),
       // Search video sharing a handleless member's title MUST NOT match as member or learn handle.
       makeVideoRendererItem({ videoId: `sr_${slug}_impostor`, title: `Search Same Name Trap for ${q}`, channelName: "Handleless Search Only", channelId: "UCSRIMPOSTOR0000000001", handle: "/@sr_impostor", duration: "13:10" }),
       // Noise items that MUST be filtered out: Short (<60s), Playlist (list=), and blockWords hit.
       makeVideoRendererItem({ videoId: `sr_${slug}_short`, title: `Short for ${q}`, channelName: "Short Maker", channelId: "UCSHORT000000000000001", handle: "/@short_maker", duration: "0:35", urlPrefix: "/shorts/" }),
       makeVideoRendererItem({ videoId: `sr_${slug}_list`, title: `Playlist for ${q}`, channelName: "Mix Channel", channelId: "UCMIX00000000000000001", handle: "/@mix_ch", duration: "45:00", playlistId: "PLMIX1" }),
       makeVideoRendererItem({ videoId: `sr_${slug}_blocked`, title: `BlockedSpoiler Review for ${q}`, channelName: "Spoiler Guy", channelId: "UCSPOIL000000000000001", handle: "/@spoiler_guy", duration: "16:00" }),
+      // Watched progress test items: 95% hidden by default hide_85, 40% kept with progress bar.
+      makeVideoRendererItem({ videoId: `sr_${slug}_w95`, title: `Watched 95% [${q}]`, channelName: "Watched Creator", channelId: "UCWATCHED0000000000001", handle: "/@watched_creator", duration: "14:00", views: "12万次观看", watchedPercent: 95 }),
+      makeVideoRendererItem({ videoId: `sr_${slug}_w40`, title: `Watched 40% [${q}]`, channelName: "Halfway Creator", channelId: "UCHALFWAY0000000000001", handle: "/@halfway_creator", duration: "14:00", views: "9万次观看", watchedPercent: 40, feedbackToken: `tok_${slug}_w40` }),
     ];
     for (let i = 0; i < 13; i++) {
+      const isNoisyCh = !isRel && i < 2;
+      const isUnknownFeedback = !isRel && i === 3;
+      const cidPrefix = slug.toUpperCase().replace(/[^A-Z0-9]/g, "X").padEnd(16, "0").slice(0, 16);
       items.push(
         makeVideoRendererItem({
           videoId: `sr_${slug}_1_${i}`,
           title: `Explore [${q}] Result #${i}`,
-          channelName: `Discovery ${slug} #${i}`,
-          channelId: `UCDISC${slug}${String(i).padStart(12 - (slug.length - 6), "0")}`,
-          handle: `/@disc_${slug}_${i}`,
+          channelName: isNoisyCh ? "Noisy Explore Channel" : `Discovery ${slug} #${i}`,
+          channelId: isNoisyCh ? "UCNOISYEXP000000000001" : `UCDISC${cidPrefix.slice(0, 12)}${String(i).padStart(4, "0")}`,
+          handle: isNoisyCh ? "/@noisy_explore_ch" : `/@disc_${slug}_${i}`,
           duration: `${10 + (i % 9)}:15`,
-          views: kind === "fresh" ? `${(i * 37) % 500 + 1}次观看` : `${60 - i}万次观看`,
+          views: isRel ? `${(i * 37) % 500 + 1}次观看` : `${60 - i}万次观看`,
+          feedbackToken: isUnknownFeedback ? `tok_remove_history_${slug}` : `tok_${slug}_${i}`,
+          feedbackLabel: isUnknownFeedback ? "从观看记录中移除" : "不感兴趣",
+          feedbackIcon: isUnknownFeedback ? "DELETE" : "NOT_INTERESTED",
         }),
       );
     }
@@ -607,7 +733,8 @@ const server = https.createServer({ key: fs.readFileSync(dir + "/k.pem"), cert: 
         body = {};
       }
       const payload = handleInnerTube(pathname, req, body);
-      res.writeHead(200, { "content-type": "application/json;charset=utf-8" }).end(JSON.stringify(payload));
+      const status = pathname === "/youtubei/v1/feedback" && mockFailFeedbackStatus ? mockFailFeedbackStatus : 200;
+      res.writeHead(status, { "content-type": "application/json;charset=utf-8" }).end(JSON.stringify(payload));
     });
     return;
   }
@@ -2082,20 +2209,39 @@ const dualStreamCheck = await page.evaluate(() => {
       const m = /([\d.]+)(万?)次观看/.exec(c.querySelector(".ytt-card-stats")?.textContent || "");
       return m ? Number(m[1]) * (m[2] ? 1e4 : 1) : -1;
     });
-  return { popCount: cards.filter((c) => c.dataset.videoId.startsWith("sr_pop")).length, freshCount: freshViews.length, freshViews };
+  const sub1Stats = document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"] .ytt-card-stats')?.textContent?.trim() || "";
+  const sub2Progress = document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_2"] .ytt-card-progress-fill')?.style.width || "";
+  const hasWatched100 = Boolean(document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_watched_100"]'));
+  const hasSearchW95 = cards.some((c) => c.dataset.videoId.endsWith("_w95"));
+  const searchW40Progress = document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id$="_w40"] .ytt-card-progress-fill')?.style.width || "";
+  return {
+    popCount: cards.filter((c) => c.dataset.videoId.startsWith("sr_pop")).length,
+    freshCount: freshViews.length,
+    freshViews,
+    sub1Stats,
+    sub2Progress,
+    hasWatched100,
+    hasSearchW95,
+    searchW40Progress,
+  };
 });
 const galSearchParams = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search" && r.body?.query).map((r) => `${r.body.query}::${r.body.params || ""}`);
 const galQueryList = [...new Set(galSearchQueries)];
 const fv = dualStreamCheck.freshViews;
 check(
-  "Home direction runs popular (CAM=) + fresh (EgIIBA==) search per query, mixes both ~1:1, and alternates high/low views within fresh",
+  "Home direction defaults to Stream A (EgIIBA==) + Stream B (CAMSAggE) per query, mixes ~1:1, alternates high/low views on Stream A, renders single-row lockupViewModel stats, and hides >=85% watched videos while showing 40% progress bar",
   galQueryList.length >= 1 &&
-    galQueryList.every((q) => galSearchParams.includes(`${q}::CAM=`) && galSearchParams.includes(`${q}::EgIIBA==`)) &&
+    galQueryList.every((q) => galSearchParams.includes(`${q}::EgIIBA==`) && galSearchParams.includes(`${q}::CAMSAggE`)) &&
     galSearchParams.length === galQueryList.length * 2 &&
     dualStreamCheck.popCount >= 6 &&
     dualStreamCheck.freshCount >= 6 &&
     Math.abs(dualStreamCheck.popCount - dualStreamCheck.freshCount) <= 2 &&
-    fv.length >= 4 && fv[0] > fv[1] && fv[1] < fv[2] && fv[2] > fv[3],
+    fv.length >= 4 && fv[0] > fv[1] && fv[1] < fv[2] && fv[2] > fv[3] &&
+    dualStreamCheck.sub1Stats === "367次观看 · 2小时前" &&
+    dualStreamCheck.sub2Progress === "40%" &&
+    !dualStreamCheck.hasWatched100 &&
+    !dualStreamCheck.hasSearchW95 &&
+    dualStreamCheck.searchW40Progress === "40%",
   { galSearchParams, ...dualStreamCheck },
 );
 
@@ -2247,6 +2393,9 @@ const wsPureCheck = await page.evaluate(() => {
   const channels = cards.map((c) => c.dataset.channelKey);
   const allowed = new Set(["/@gal_sub1", "/@gal_sub2", "/@gal_lowfreq", "/@hl_gal_mem"]);
   const lowFreqTitle = document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="lowfreq_v1"] .ytt-card-channel')?.textContent?.trim();
+  const wsSub1Stats = document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_1"] .ytt-card-stats')?.textContent?.trim() || "";
+  const wsSub2Progress = document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_2"] .ytt-card-progress-fill')?.style.width || "";
+  const wsHasWatched100 = ids.includes("sub_gal_watched_100") || ids.includes("lowfreq_watched_100");
   const nativeContents = document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents');
   return {
     hash: location.hash,
@@ -2258,13 +2407,16 @@ const wsPureCheck = await page.evaluate(() => {
     hasChannelLockup: ids.includes("UCCHANREC0000000000001"),
     nativeContentsDisplayNone: nativeContents ? getComputedStyle(nativeContents).display === "none" : false,
     lowFreqTitle,
+    wsSub1Stats,
+    wsSub2Progress,
+    wsHasWatched100,
     stats: document.querySelector("#ytt-group-workspace .ytt-ws-stats")?.textContent?.trim(),
   };
 });
 const wsSearchCalls = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search").length;
 const wsResolveCalls = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/navigation/resolve_url" && r.body?.url?.includes("/@gal_lowfreq")).length;
 check(
-  "workspace video stream is 100% pure member channels (zero /search calls), hides native #contents with display:none, and rejects foreign collab & channel-recommendation lockups during backfill",
+  "workspace video stream is 100% pure member channels (zero /search calls), renders single-row lockupViewModel stats, obeys default hide_85 watched filter, hides native #contents with display:none, and rejects foreign collab & channel-recommendation lockups during backfill",
   wsSearchCalls === 0 &&
     wsResolveCalls >= 1 &&
     wsPureCheck.hash === "#ytt-group=g_gal" &&
@@ -2274,7 +2426,10 @@ check(
     !wsPureCheck.hasForeignCollab &&
     !wsPureCheck.hasChannelLockup &&
     wsPureCheck.nativeContentsDisplayNone &&
-    wsPureCheck.lowFreqTitle === "Gal LowFreq Archive",
+    wsPureCheck.lowFreqTitle === "Gal LowFreq Archive" &&
+    wsPureCheck.wsSub1Stats === "367次观看 · 2小时前" &&
+    wsPureCheck.wsSub2Progress === "40%" &&
+    !wsPureCheck.wsHasWatched100,
   { wsSearchCalls, wsResolveCalls, ...wsPureCheck },
 );
 
@@ -2465,6 +2620,408 @@ await page.waitForFunction(() => location.hash === "#ytt-group=g_it" && document
 await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id="g_it"] .ytt-guide-main').click();
 await page.waitForFunction(() => !location.hash && !document.getElementById("ytt-group-workspace") && document.querySelector('ytd-browse[page-subtype="home"] #contents')?.hidden === false);
 check("clicking the open sidebar group again closes #ytt-group-workspace and restores native Home", true);
+
+// ---- Advanced panel (direction stage + workspace), watchedRule, & card ⋮ feedback menu ----
+// 1) Workspace Advanced section is collapsed by default below .ytt-ws-keywords-section, and controls watchedRule.
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id="g_gal"] .ytt-guide-main').click();
+await page.waitForSelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_1"]');
+if (!(await page.locator("#ytt-group-workspace .ytt-ws-panel").count())) {
+  await page.locator('[data-ytt-ws-action="toggle-panel"]').click();
+  await page.waitForSelector("#ytt-group-workspace .ytt-ws-panel");
+}
+const wsAdvLayout = await page.evaluate(() => {
+  const kw = document.querySelector("#ytt-group-workspace .ytt-ws-keywords-section");
+  const adv = document.querySelector("#ytt-group-workspace .ytt-ws-adv-section");
+  return {
+    advBelowKeywords: Boolean(kw && adv && kw.nextElementSibling === adv),
+    collapsedByDefault: !document.querySelector("#ytt-group-workspace .ytt-ws-adv-host .ytt-adv-panel"),
+  };
+});
+check("workspace management panel places Advanced section below keywords and keeps it collapsed by default", wsAdvLayout.advBelowKeywords && wsAdvLayout.collapsedByDefault, wsAdvLayout);
+
+await page.locator('#ytt-group-workspace [data-ytt-adv-toggle="workspace"]').click();
+await page.waitForSelector("#ytt-group-workspace .ytt-adv-panel");
+await page.locator('#ytt-group-workspace [data-ytt-setting="watchedRule"]').selectOption("hide_any");
+await page.waitForFunction(() => Boolean(document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_1"]')) && !document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_2"]'));
+const wsHideAnyOk = await page.evaluate(() => ({
+  has40: Boolean(document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_2"]')),
+  has100: Boolean(document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_watched_100"]')),
+  panelStillOpen: Boolean(document.querySelector("#ytt-group-workspace .ytt-adv-panel")),
+}));
+await page.locator('#ytt-group-workspace [data-ytt-setting="watchedRule"]').selectOption("show_all");
+await page.waitForSelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_watched_100"]');
+const wsShowAllOk = await page.evaluate(() => ({
+  has40: Boolean(document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_2"]')),
+  has100: Boolean(document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_watched_100"]')),
+  w100Fill: document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_watched_100"] .ytt-card-progress-fill')?.style.width || "",
+}));
+await page.locator('#ytt-group-workspace [data-ytt-setting="watchedRule"]').selectOption("hide_85");
+await page.waitForFunction(() => !document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_watched_100"]') && Boolean(document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_gal_2"]')));
+check(
+  "workspace Advanced panel switches watchedRule between hide_any, show_all (revealing 100% card), and hide_85 cleanly",
+  !wsHideAnyOk.has40 && !wsHideAnyOk.has100 && wsHideAnyOk.panelStillOpen && wsShowAllOk.has40 && wsShowAllOk.has100 && wsShowAllOk.w100Fill === "100%",
+  { wsHideAnyOk, wsShowAllOk },
+);
+
+// Exit workspace back to Home and open gal direction stage to test direction Advanced panel & card ⋮ menu.
+await page.locator('ytd-guide-renderer a[href="/"]').click();
+await page.waitForSelector('.ytt-native-chip[data-ytt-group-id="g_gal"]');
+await page.locator('.ytt-native-chip[data-ytt-group-id="g_gal"]').click();
+await page.waitForSelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"]');
+
+// 2) Open #ytt-direction-stage Advanced panel: test sort/time, ratioA=100% skipping B, and minViews/maxViews explore-only filter.
+await page.locator('#ytt-direction-stage [data-ytt-adv-toggle="direction"]').click();
+await page.waitForSelector("#ytt-direction-stage .ytt-adv-panel");
+check(
+  "direction stage Advanced panel opens right above .ytt-video-grid without adding .ytt-filter-bar or .ytt-ws-chrome",
+  await page.evaluate(() => {
+    const host = document.querySelector("#ytt-direction-stage .ytt-dir-adv-host");
+    const grid = document.querySelector("#ytt-direction-stage .ytt-video-grid");
+    return Boolean(host?.querySelector(".ytt-adv-panel") && host.nextElementSibling === grid && !document.querySelector("#ytt-direction-stage .ytt-filter-bar, #ytt-direction-stage .ytt-ws-chrome"));
+  }),
+);
+
+// Adjust Stream A time -> week (EgIIAw==) and Stream B sort -> relevance, time -> year (EgIIBQ==), then ratioA -> 100% (skips B).
+innertubeLog.length = 0;
+await page.locator('#ytt-direction-stage [data-ytt-setting="streamA.time"]').selectOption("week");
+await page.waitForFunction(() => [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")].some((c) => c.dataset.videoId.startsWith("sr_relw")));
+const afterWeekParams = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search" && r.body?.query).map((r) => r.body.params || "");
+
+innertubeLog.length = 0;
+await page.locator('#ytt-direction-stage [data-ytt-setting="ratioA"]').evaluate((el) => {
+  el.value = "100";
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+});
+await page.waitForFunction(() => {
+  const cards = [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")];
+  return cards.length >= 10 && !cards.some((c) => c.dataset.videoId.startsWith("sr_pop"));
+});
+const ratio100SearchParams = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search" && r.body?.query).map((r) => r.body.params || "");
+check(
+  "direction Advanced panel updates /search sp params and skips Stream B fetches when ratioA is 100%",
+  afterWeekParams.includes("EgIIAw==") &&
+    afterWeekParams.includes("CAMSAggE") &&
+    ratio100SearchParams.length >= 1 &&
+    ratio100SearchParams.every((p) => p === "EgIIAw=="),
+  { afterWeekParams, ratio100SearchParams },
+);
+
+// Reset defaults -> apply minViews=500 & maxViews=50万 -> low-view & >50万 explore cards filtered, while low-view member sub_gal_1 (367 views) stays!
+await page.locator('#ytt-direction-stage [data-ytt-adv-action="reset-defaults"]').click();
+await page.waitForFunction(() => [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")].some((c) => c.dataset.videoId.startsWith("sr_pop")));
+
+const rateBeforeTyping = await page.evaluate(() => document.querySelector("#movie_player video").playbackRate);
+await page.locator('#ytt-direction-stage [data-ytt-setting="minViews"]').fill("500");
+await page.locator('#ytt-direction-stage [data-ytt-setting="minViews"]').press("Enter");
+await page.locator('#ytt-direction-stage [data-ytt-setting="maxViews"]').fill("50万");
+await page.locator('#ytt-direction-stage [data-ytt-setting="maxViews"]').press("Enter");
+await page.waitForFunction(() => {
+  const exploreCards = [...document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-member="false"]')];
+  return exploreCards.length > 0 && exploreCards.every((c) => {
+    const txt = c.querySelector(".ytt-card-stats")?.textContent || "";
+    const m = /([\d.]+)(万?)次观看/.exec(txt);
+    const v = m ? Number(m[1]) * (m[2] ? 1e4 : 1) : 0;
+    return v >= 500 && v <= 500000;
+  });
+});
+const viewBoundsCheck = await page.evaluate(() => {
+  const sub1 = document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"]');
+  const exploreViews = [...document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-member="false"]')].map((c) => {
+    const m = /([\d.]+)(万?)次观看/.exec(c.querySelector(".ytt-card-stats")?.textContent || "");
+    return m ? Number(m[1]) * (m[2] ? 1e4 : 1) : 0;
+  });
+  return {
+    memberLowViewsKept: Boolean(sub1),
+    exploreCount: exploreViews.length,
+    allExploreInBounds: exploreViews.every((v) => v >= 500 && v <= 500000),
+    playbackRate: document.querySelector("#movie_player video").playbackRate,
+    noDatasetLeak: !("yttYttFeedSettings" in document.documentElement.dataset) && !("yttYttFeedFeedback" in document.documentElement.dataset),
+  };
+});
+check(
+  "minViews/maxViews (including Chinese 万 units) filter strictly non-member explore cards while keeping low-view member cards intact",
+  viewBoundsCheck.memberLowViewsKept && viewBoundsCheck.exploreCount >= 3 && viewBoundsCheck.allExploreInBounds && viewBoundsCheck.playbackRate === rateBeforeTyping && viewBoundsCheck.noDatasetLeak,
+  viewBoundsCheck,
+);
+
+// 3) Direction stage watchedRule transitions (hide_any hides 40%, show_all reveals 100% + 95%, reset restores hide_85).
+await page.locator('#ytt-direction-stage [data-ytt-adv-action="reset-defaults"]').click();
+await page.waitForSelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_2"]');
+await page.locator('#ytt-direction-stage [data-ytt-setting="watchedRule"]').selectOption("hide_any");
+await page.waitForFunction(() => Boolean(document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"]')) && !document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_2"]') && !document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_late_w95"]') && !document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id$="_w40"]'));
+await page.locator('#ytt-direction-stage [data-ytt-setting="watchedRule"]').selectOption("show_all");
+await page.waitForFunction(() => {
+  const lateCard = document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_late_w95"]');
+  return (
+    Boolean(document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_watched_100"]')) &&
+    Boolean(document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id$="_w95"]')) &&
+    lateCard?.dataset.member === "true" &&
+    lateCard?.querySelector(".ytt-card-progress-fill")?.style.width === "95%"
+  );
+});
+await page.locator('#ytt-direction-stage [data-ytt-setting="watchedRule"]').selectOption("hide_85");
+await page.waitForFunction(() => !document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_watched_100"]') && !document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_late_w95"]') && Boolean(document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_2"]')));
+check("direction stage watchedRule switches cleanly across hide_85, hide_any, and show_all and merges cross-source watchedPercent regardless of arrival order", true);
+
+// 4) Card ⋮ feedback menu: Watch Later, Not Interested (in-place + /feedback + reload persistence), Block Channel (in-place + unblock pill + clear hidden).
+// Member card menu omits "不推荐此频道".
+await page.locator('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"] .ytt-card-menu-btn').click();
+await page.waitForSelector(".ytt-card-menu");
+const memberMenuInfo = await page.evaluate(() => {
+  const menu = document.querySelector(".ytt-card-menu");
+  return {
+    bg: getComputedStyle(menu).backgroundColor,
+    actions: [...menu.querySelectorAll(".ytt-card-menu-item")].map((b) => b.dataset.yttCardAction),
+  };
+});
+await page.keyboard.press("Escape");
+check(
+  "member card ⋮ popover has opaque theme background and exposes watch-later + not-interested without block-channel",
+  memberMenuInfo.bg !== "rgba(0, 0, 0, 0)" && JSON.stringify(memberMenuInfo.actions) === JSON.stringify(["watch-later", "not-interested"]),
+  memberMenuInfo,
+);
+
+// Watch Later on an explore card -> POST /youtubei/v1/browse/edit_playlist (WL, ACTION_ADD_VIDEO).
+const targetExploreId = await page.evaluate(() => document.querySelector('#ytt-direction-stage .ytt-video-card[data-member="false"][data-channel-key="/@noisy_explore_ch"]')?.dataset.videoId || "");
+const otherExploreId = await page.evaluate(() => {
+  const card = [...document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-member="false"]')].find((c) => c.dataset.videoId.startsWith("sr_pop") && c.dataset.channelKey !== "/@noisy_explore_ch" && c.dataset.videoId.includes("_1_"));
+  return card?.dataset.videoId || "";
+});
+innertubeLog.length = 0;
+await page.locator(`#ytt-direction-stage .ytt-video-card[data-video-id="${otherExploreId}"] .ytt-card-menu-btn`).click();
+await page.waitForSelector('.ytt-card-menu [data-ytt-card-action="watch-later"]');
+await page.locator('.ytt-card-menu [data-ytt-card-action="watch-later"]').click();
+await page.waitForFunction(() => document.querySelector(".ytt-feed-toast")?.textContent?.includes("稍后观看"));
+const wlReq = innertubeLog.find((r) => r.endpoint === "/youtubei/v1/browse/edit_playlist");
+check(
+  "card ⋮ Watch Later calls /youtubei/v1/browse/edit_playlist with playlistId WL and ACTION_ADD_VIDEO",
+  wlReq?.body?.playlistId === "WL" &&
+    wlReq?.body?.actions?.[0]?.action === "ACTION_ADD_VIDEO" &&
+    wlReq?.body?.actions?.[0]?.addedVideoId === otherExploreId,
+  wlReq?.body,
+);
+
+// Not Interested on otherExploreId (videoRenderer) AND sub_gal_1 (lockupViewModel with serialCommand feedbackToken) ->
+// in-place DOM removal without scroll reset or search reload + POST /youtubei/v1/feedback.
+const cardsBeforeNi = await page.locator("#ytt-direction-stage .ytt-video-card").count();
+innertubeLog.length = 0;
+await page.evaluate(() => window.scrollTo(0, 120));
+const scrollBeforeNi = await page.evaluate(() => window.scrollY);
+await page.locator(`#ytt-direction-stage .ytt-video-card[data-video-id="${otherExploreId}"] .ytt-card-menu-btn`).click();
+await page.locator('.ytt-card-menu [data-ytt-card-action="not-interested"]').click();
+await page.waitForFunction((vid) => !document.querySelector(`#ytt-direction-stage .ytt-video-card[data-video-id="${vid}"]`), otherExploreId);
+await page.locator('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"] .ytt-card-menu-btn').click();
+await page.locator('.ytt-card-menu [data-ytt-card-action="not-interested"]').click();
+await page.waitForFunction(() => !document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"]'));
+await page.waitForTimeout(150);
+const feedbackTokensSent = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/feedback").flatMap((r) => r.body?.feedbackTokens || []);
+const niCheck = {
+  cardsAfterNi: await page.locator("#ytt-direction-stage .ytt-video-card").count(),
+  scrollAfterNi: await page.evaluate(() => window.scrollY),
+  extraSearchCalls: innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search").length,
+  feedbackTokensSent,
+  clearHiddenText: await page.locator('#ytt-direction-stage [data-ytt-adv-action="clear-hidden"]').textContent(),
+};
+check(
+  "card ⋮ Not Interested removes videoRenderer and lockupViewModel cards in-place without reload or scroll reset, sends extracted feedbackTokens (including lockup serialCommand), and updates clear-hidden counter",
+  niCheck.cardsAfterNi === cardsBeforeNi - 2 &&
+    niCheck.scrollAfterNi === scrollBeforeNi &&
+    niCheck.extraSearchCalls === 0 &&
+    niCheck.feedbackTokensSent.length === 2 &&
+    niCheck.feedbackTokensSent.includes("tok_sub_gal_1") &&
+    !niCheck.feedbackTokensSent.includes("dont_rec_sub_gal_1") &&
+    niCheck.clearHiddenText.includes("(2)"),
+  niCheck,
+);
+
+// Block Channel on /@noisy_explore_ch -> removes all non-member cards of that channel in-place without /search reload.
+const noisyBeforeBlock = await page.locator('#ytt-direction-stage .ytt-video-card[data-channel-key="/@noisy_explore_ch"]').count();
+innertubeLog.length = 0;
+await page.locator(`#ytt-direction-stage .ytt-video-card[data-video-id="${targetExploreId}"] .ytt-card-menu-btn`).click();
+await page.locator('.ytt-card-menu [data-ytt-card-action="block-channel"]').click();
+await page.waitForFunction(() => document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-channel-key="/@noisy_explore_ch"]').length === 0);
+const blockChCheck = {
+  noisyBeforeBlock,
+  noisyAfterBlock: await page.locator('#ytt-direction-stage .ytt-video-card[data-channel-key="/@noisy_explore_ch"]').count(),
+  extraSearchCalls: innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search").length,
+  hasBlockedPill: Boolean(await page.locator('#ytt-direction-stage .ytt-blocked-ch-pill[data-channel-key="/@noisy_explore_ch"]').count()),
+};
+check(
+  "card ⋮ Block Channel removes all explore cards of that channel in-place without reload and displays removable pill in Advanced panel",
+  blockChCheck.noisyBeforeBlock >= 2 && blockChCheck.noisyAfterBlock === 0 && blockChCheck.extraSearchCalls === 0 && blockChCheck.hasBlockedPill,
+  blockChCheck,
+);
+
+// Reload page -> both hidden videos and blocked channel persist!
+await page.reload();
+await page.waitForSelector('.ytt-native-chip[data-ytt-group-id="g_gal"]');
+await page.locator('.ytt-native-chip[data-ytt-group-id="g_gal"]').click();
+await page.waitForSelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_2"]');
+const afterReloadPersist = await page.evaluate((vid) => ({
+  hiddenExploreStillGone: !document.querySelector(`#ytt-direction-stage .ytt-video-card[data-video-id="${vid}"]`),
+  hiddenLockupStillGone: !document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"]'),
+  blockedStillGone: document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-channel-key="/@noisy_explore_ch"]').length === 0,
+}), otherExploreId);
+check(
+  "hidden videos and blocked explore channels persist across full page reload",
+  afterReloadPersist.hiddenExploreStillGone && afterReloadPersist.hiddenLockupStillGone && afterReloadPersist.blockedStillGone,
+  afterReloadPersist,
+);
+
+// Unblock channel pill & clear hidden videos in Advanced panel -> restores both in feed!
+await page.locator('#ytt-direction-stage [data-ytt-adv-toggle="direction"]').click();
+await page.waitForSelector('#ytt-direction-stage .ytt-blocked-ch-pill[data-channel-key="/@noisy_explore_ch"] .ytt-blocked-ch-remove');
+await page.locator('#ytt-direction-stage .ytt-blocked-ch-pill[data-channel-key="/@noisy_explore_ch"] .ytt-blocked-ch-remove').click();
+await page.waitForFunction(() => document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-channel-key="/@noisy_explore_ch"]').length >= 2);
+await page.locator('#ytt-direction-stage [data-ytt-adv-action="clear-hidden"]').click();
+await page.waitForFunction((vid) => Boolean(document.querySelector(`#ytt-direction-stage .ytt-video-card[data-video-id="${vid}"]`)) && Boolean(document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"]')), otherExploreId);
+check("unblocking channel pill and clearing hidden videos in Advanced panel refresh the feed and restore cards", true);
+
+// 5) Review regression probes:
+//    (a) ratioA=90% preserves Stream A proportion across pagination batches by fetching A continuations on deficit.
+await page.evaluate(() => window.scrollTo(0, 0));
+innertubeLog.length = 0;
+await page.locator('#ytt-direction-stage [data-ytt-setting="ratioA"]').evaluate((el) => {
+  el.value = "90";
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+});
+await page.waitForFunction(() => document.querySelectorAll("#ytt-direction-stage .ytt-video-card").length >= 20);
+const ratio90Batch1 = await page.evaluate(() => {
+  const explore1 = [...document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-member="false"]')];
+  return {
+    exploreLen: explore1.length,
+    streamACount: explore1.filter((c) => c.dataset.videoId.startsWith("sr_fresh")).length,
+    streamBCount: explore1.filter((c) => c.dataset.videoId.startsWith("sr_pop")).length,
+  };
+});
+for (let step = 0; step < 2; step++) {
+  const prev = await page.locator("#ytt-direction-stage .ytt-video-card").count();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForFunction((n) => document.querySelectorAll("#ytt-direction-stage .ytt-video-card").length >= n + 16, prev, { timeout: 6000 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForFunction(() => !document.querySelector("#ytt-direction-stage .ytt-stage-footer")?.textContent?.includes("正在加载"));
+}
+const ratio90Conts = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search" && r.body?.continuation).map((r) => r.body.continuation);
+const ratio90Batch3 = await page.evaluate(() => {
+  // Check Batch 3 (cards 42..60, i.e. 3rd batch of 18 after initial 24 + Batch 2 of 18).
+  const batch3 = [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")].slice(42, 60);
+  return {
+    batch3Len: batch3.length,
+    streamACount: batch3.filter((c) => c.dataset.videoId.startsWith("sr_fresh")).length,
+    streamBCount: batch3.filter((c) => c.dataset.videoId.startsWith("sr_pop")).length,
+  };
+});
+check(
+  "ratioA=90% replenishes Stream A continuations for both initial 24-card batch and pagination so Batch 1 & Batch 3 stay A-dominant",
+  ratio90Batch1.exploreLen >= 16 &&
+    ratio90Batch1.streamACount / ratio90Batch1.exploreLen >= 0.8 &&
+    ratio90Batch3.batch3Len === 18 &&
+    ratio90Batch3.streamACount >= 14 &&
+    ratio90Batch3.streamBCount <= 4 &&
+    ratio90Conts.some((t) => t.includes("_fresh")) &&
+    !ratio90Conts.some((t) => t.includes("_pop")),
+  { ratio90Batch1, ...ratio90Batch3, ratio90Conts },
+);
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.locator('#ytt-direction-stage [data-ytt-adv-action="reset-defaults"]').click();
+await page.waitForFunction(() => [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")].some((c) => c.dataset.videoId.includes("_1_3")));
+
+//    (b) Unknown menu feedback action ("从观看记录中移除") does NOT call /feedback, and remote WL/feedback errors surface failure toasts.
+const unknownTokCardId = await page.evaluate(() => [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")].find((c) => c.dataset.videoId.startsWith("sr_pop") && c.dataset.videoId.endsWith("_1_3"))?.dataset.videoId || "");
+const failTestCardId = await page.evaluate(() => [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")].find((c) => c.dataset.videoId.startsWith("sr_pop") && c.dataset.videoId.endsWith("_1_4"))?.dataset.videoId || "");
+
+mockFailWatchLater = true;
+await page.locator(`#ytt-direction-stage .ytt-video-card[data-video-id="${failTestCardId}"] .ytt-card-menu-btn`).click();
+await page.locator('.ytt-card-menu [data-ytt-card-action="watch-later"]').click();
+await page.waitForFunction(() => document.querySelector(".ytt-feed-toast")?.textContent?.includes("保存失败"));
+mockFailWatchLater = false;
+const wlFailToast = await page.locator(".ytt-feed-toast").textContent();
+
+innertubeLog.length = 0;
+await page.locator(`#ytt-direction-stage .ytt-video-card[data-video-id="${unknownTokCardId}"] .ytt-card-menu-btn`).click();
+await page.locator('.ytt-card-menu [data-ytt-card-action="not-interested"]').click();
+await page.waitForFunction((vid) => !document.querySelector(`#ytt-direction-stage .ytt-video-card[data-video-id="${vid}"]`), unknownTokCardId);
+await page.waitForTimeout(100);
+const unknownTokFeedbackCalls = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/feedback").length;
+
+mockFailFeedbackStatus = 403;
+await page.locator(`#ytt-direction-stage .ytt-video-card[data-video-id="${failTestCardId}"] .ytt-card-menu-btn`).click();
+await page.locator('.ytt-card-menu [data-ytt-card-action="not-interested"]').click();
+await page.waitForFunction(() => document.querySelector(".ytt-feed-toast")?.textContent?.includes("同步到 YouTube 失败"));
+mockFailFeedbackStatus = 0;
+const fbFailCheck = {
+  wlFailToast,
+  unknownTokFeedbackCalls,
+  fbFailToast: await page.locator(".ytt-feed-toast").textContent(),
+  cardStillHiddenLocally: !Boolean(await page.locator(`#ytt-direction-stage .ytt-video-card[data-video-id="${failTestCardId}"]`).count()),
+};
+check(
+  "unknown menu feedback tokens never hit /feedback, and remote Watch Later / feedback failures report errors while preserving local hide",
+  fbFailCheck.wlFailToast.includes("保存失败") &&
+    fbFailCheck.unknownTokFeedbackCalls === 0 &&
+    fbFailCheck.fbFailToast.includes("同步到 YouTube 失败") &&
+    fbFailCheck.cardStillHiddenLocally,
+  fbFailCheck,
+);
+
+//    (c) 2000-item hiddenVideos capacity eviction & rapid back-to-back hides never trigger a full-grid reload.
+await popup.evaluate(async () => {
+  const seed = Array.from({ length: 2000 }, (_, i) => `seed_old_${i}`);
+  await chrome.storage.local.set({ yttFeedFeedback: { hiddenVideos: seed, blockedChannels: [] } });
+});
+await page.waitForSelector(`#ytt-direction-stage .ytt-video-card[data-video-id="${failTestCardId}"]`);
+const capCards = await page.evaluate(() => [...document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-member="false"]')].slice(0, 2).map((c) => c.dataset.videoId));
+const countBeforeCap = await page.locator("#ytt-direction-stage .ytt-video-card").count();
+innertubeLog.length = 0;
+await page.locator(`#ytt-direction-stage .ytt-video-card[data-video-id="${capCards[0]}"] .ytt-card-menu-btn`).click();
+await page.locator('.ytt-card-menu [data-ytt-card-action="not-interested"]').click();
+await page.locator(`#ytt-direction-stage .ytt-video-card[data-video-id="${capCards[1]}"] .ytt-card-menu-btn`).click();
+await page.locator('.ytt-card-menu [data-ytt-card-action="not-interested"]').click();
+await page.waitForFunction((ids) => ids.every((id) => !document.querySelector(`#ytt-direction-stage .ytt-video-card[data-video-id="${id}"]`)), capCards);
+await page.waitForTimeout(250);
+const storedAfterCap = (await popup.evaluate(() => chrome.storage.local.get("yttFeedFeedback"))).yttFeedFeedback.hiddenVideos;
+const capCheck = {
+  countAfterCap: await page.locator("#ytt-direction-stage .ytt-video-card").count(),
+  extraSearchCalls: innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search").length,
+  storedLen: storedAfterCap.length,
+  bothPersisted: capCards.every((id) => storedAfterCap.includes(id)),
+};
+check(
+  "hiding videos at the 2000-item cap and back-to-back never triggers a full-grid reload or stale storage echo",
+  capCheck.countAfterCap === countBeforeCap - 2 && capCheck.extraSearchCalls === 0 && capCheck.storedLen === 2000 && capCheck.bothPersisted,
+  capCheck,
+);
+
+//    (d) Hiding the last remaining visible card in #ytt-group-workspace does not trigger a spurious reload on reconcile.
+await popup.evaluate(() => chrome.storage.local.set({ yttFeedFeedback: { hiddenVideos: [], blockedChannels: [] } }));
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id="g_it"] .ytt-guide-main').click();
+await page.waitForSelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_it_1"]');
+innertubeLog.length = 0;
+await page.locator('#ytt-group-workspace .ytt-video-card[data-video-id="sub_it_1"] .ytt-card-menu-btn').click();
+await page.locator('.ytt-card-menu [data-ytt-card-action="not-interested"]').click();
+await page.waitForFunction(() => document.querySelectorAll("#ytt-group-workspace .ytt-video-card").length === 0);
+// Force reconcile() via yt-page-data-updated and confirm workspace stays empty without reloading.
+await page.evaluate(() => { window.dispatchEvent(new Event("yt-page-data-updated")); });
+await page.waitForTimeout(250);
+const wsLastCardCheck = {
+  remainingCards: await page.locator("#ytt-group-workspace .ytt-video-card").count(),
+  extraBrowseCalls: innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/browse").length,
+  stats: await page.locator("#ytt-group-workspace .ytt-ws-stats").textContent(),
+};
+check(
+  "hiding the last visible card in #ytt-group-workspace updates stats to 0 without triggering a reload on reconcile",
+  wsLastCardCheck.remainingCards === 0 && wsLastCardCheck.extraBrowseCalls === 0 && wsLastCardCheck.stats.startsWith("0 个视频"),
+  wsLastCardCheck,
+);
+await popup.evaluate(() => chrome.storage.local.set({ yttFeedFeedback: { hiddenVideos: [], blockedChannels: [] } }));
+await page.locator('ytd-guide-renderer a[href="/"]').click();
+await page.waitForSelector('.ytt-native-chip[data-ytt-group-id="g_gal"]');
+
+// Reload popup to ensure yttFeedSettings & yttFeedFeedback never break popup rendering.
+await popup.reload();
+await popup.waitForSelector("#maxColumns");
 
 // Deleting the currently active Home direction group exits #ytt-direction-stage and restores native Home immediately.
 await page.locator('.ytt-native-chip[data-ytt-group-id="g_skill"]').click();

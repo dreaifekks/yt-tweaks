@@ -76,6 +76,95 @@
     return p.length === 2 ? p[0] * 60 + p[1] : p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : null;
   };
 
+  const normalizeWatchedPercent = (val) => {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(100, Math.round(n));
+  };
+
+  const readMetadataPart = (part) => {
+    if (!part || typeof part !== "object") return "";
+    const text = readText(part.text);
+    if (part.leadingIcon || /^\d+(?:\.\d+)?(?:万|萬|億|亿|[KkMmBb])?$/.test(text)) {
+      const a11y =
+        (typeof part.accessibilityLabel === "string" && part.accessibilityLabel.trim()) ||
+        (typeof part.text?.accessibilityLabel === "string" && part.text.accessibilityLabel.trim()) ||
+        (typeof part.accessibility?.accessibilityData?.label === "string" && part.accessibility.accessibilityData.label.trim()) ||
+        "";
+      if (a11y) return a11y;
+    }
+    return text;
+  };
+
+  const NOT_INTERESTED_RE = /not\s+interested|不感兴趣|興味なし|관심\s*없음|pas\s+intéressé|kein\s+interesse|no\s+me\s+interesa/i;
+  // On FEsubscriptions YouTube labels the single-video hide feedback action "隐藏" / "Hide" / "非表示".
+  const HIDE_VIDEO_RE = /^(?:hide|隐藏|隱藏|非表示|숨기기)$/i;
+  const HIDE_FEEDBACK_ICONS = new Set(["NOT_INTERESTED", "VISIBILITY_OFF", "HIDE"]);
+  const isHideFeedbackItem = (title, icon) => HIDE_FEEDBACK_ICONS.has(icon) || NOT_INTERESTED_RE.test(title) || HIDE_VIDEO_RE.test(title);
+
+  const findFeedbackTokenInCommand = (cmd) => {
+    if (!cmd || typeof cmd !== "object") return "";
+    if (typeof cmd.feedbackEndpoint?.feedbackToken === "string" && cmd.feedbackEndpoint.feedbackToken) {
+      return cmd.feedbackEndpoint.feedbackToken;
+    }
+    if (cmd.innertubeCommand) {
+      const t = findFeedbackTokenInCommand(cmd.innertubeCommand);
+      if (t) return t;
+    }
+    for (const list of [cmd.serialCommand?.commands, cmd.commandExecutorCommand?.commands, cmd.commands]) {
+      if (!Array.isArray(list)) continue;
+      for (const sub of list) {
+        const t = findFeedbackTokenInCommand(sub);
+        if (t) return t;
+      }
+    }
+    return "";
+  };
+
+  const extractLockupFeedbackToken = (menuButton) => {
+    if (!menuButton || typeof menuButton !== "object") return "";
+    let matched = "";
+    const walkMenu = (node) => {
+      if (!node || typeof node !== "object" || matched) return;
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) walkMenu(node[i]);
+        return;
+      }
+      const item = node.listItemViewModel;
+      if (item && typeof item === "object") {
+        const tok = findFeedbackTokenInCommand(item.rendererContext?.commandContext?.onTap);
+        if (tok) {
+          const title = readText(item.title);
+          const iconName = String(item.leadingImage?.sources?.[0]?.clientResource?.imageName || "");
+          if (isHideFeedbackItem(title, iconName)) {
+            matched = tok;
+          }
+        }
+        return;
+      }
+      for (const val of Object.values(node)) {
+        if (val && typeof val === "object") walkMenu(val);
+      }
+    };
+    walkMenu(menuButton);
+    return matched;
+  };
+
+  const extractVideoRendererFeedbackToken = (menu) => {
+    const items = menu?.menuRenderer?.items;
+    if (!Array.isArray(items)) return "";
+    for (const entry of items) {
+      const svc = entry?.menuServiceItemRenderer;
+      if (!svc) continue;
+      const tok = findFeedbackTokenInCommand(svc.serviceEndpoint);
+      if (!tok) continue;
+      const title = readText(svc.text);
+      const iconType = String(svc.icon?.iconType || "");
+      if (isHideFeedbackItem(title, iconType)) return tok;
+    }
+    return "";
+  };
+
   // ---- Auth & InnerTube client config ---------------------------------------------------
 
   const getYtcfg = (key) => {
@@ -215,6 +304,8 @@
       channelAvatar,
       viewsText: v.viewsText || "",
       publishedText: v.publishedText || "",
+      watchedPercent: normalizeWatchedPercent(v.watchedPercent),
+      feedbackToken: typeof v.feedbackToken === "string" ? v.feedbackToken : "",
       isShort: Boolean(v.isShort),
       isList: Boolean(v.isList),
       isLive: Boolean(v.isLive),
@@ -255,7 +346,14 @@
     let durationText = "";
     let shortsBadge = false;
     let isLive = false;
+    let watchedPercent = 0;
     for (const overlay of thumbVm?.overlays || []) {
+      const pb =
+        overlay?.thumbnailBottomOverlayViewModel?.progressBar?.thumbnailOverlayProgressBarViewModel ||
+        overlay?.thumbnailOverlayProgressBarViewModel;
+      if (pb && pb.startPercent != null && !watchedPercent) {
+        watchedPercent = normalizeWatchedPercent(pb.startPercent);
+      }
       const badges = [
         ...(overlay?.thumbnailBottomOverlayViewModel?.badges || []),
         ...(overlay?.thumbnailOverlayBadgeViewModel?.thumbnailBadges || []),
@@ -282,7 +380,7 @@
     const channelAvatar = normalizeUrl(avatarVm?.avatar?.avatarViewModel?.image?.sources?.at(-1)?.url || avatarVm?.avatar?.avatarViewModel?.image?.sources?.[0]?.url || "");
     let route = extractChannelRoute(avatarVm?.rendererContext?.commandContext?.onTap?.innertubeCommand);
     const rows = meta?.metadata?.contentMetadataViewModel?.metadataRows || [];
-    const rowParts = rows.map((r) => (r?.metadataParts || []).map((p) => readText(p?.text)).filter(Boolean));
+    const rowParts = rows.map((r) => (r?.metadataParts || []).map(readMetadataPart).filter(Boolean));
 
     if (!route.channelKey && rows[0]?.metadataParts) {
       for (const part of rows[0].metadataParts) {
@@ -294,14 +392,23 @@
       }
     }
 
+    // Dec 2026 lockupViewModel collapsed [channelName] + [views, published] into a single row
+    // [channelName, viewsPart, publishedPart]. Support both single-row and legacy two-row shapes.
     let channelName = "";
     let statsParts = [];
     if (avatarVm) {
       channelName = rowParts[0]?.[0] || "";
-      statsParts = rowParts[1] || [];
+      statsParts = rowParts[0]?.length > 1 ? rowParts[0].slice(1) : rowParts[1] || [];
     } else if (fallbackChannel && !route.channelKey) {
       channelName = fallbackChannel.channelName || "";
-      statsParts = rowParts.length >= 2 && rowParts[0]?.[0] === channelName ? rowParts[1] : rowParts[0] || [];
+      if (rowParts[0]?.[0] === channelName) {
+        statsParts = rowParts[0].length > 1 ? rowParts[0].slice(1) : rowParts[1] || [];
+      } else {
+        statsParts = rowParts[0] || [];
+      }
+    } else if (rowParts[0]?.length >= 3) {
+      channelName = rowParts[0][0] || "";
+      statsParts = rowParts[0].slice(1);
     } else if (rowParts.length >= 2) {
       channelName = rowParts[0]?.[0] || "";
       statsParts = rowParts[1] || [];
@@ -309,10 +416,12 @@
       statsParts = rowParts[0] || [];
     }
 
+    const feedbackToken = extractLockupFeedbackToken(meta?.menuButton || lv.menuButton);
+
     return finalizeVideo(
       {
         videoId, title, thumbnail, durationText, durationSec, channelName, channelAvatar,
-        ...route, viewsText: statsParts[0], publishedText: statsParts[1], isShort, isList, isLive, source,
+        ...route, viewsText: statsParts[0], publishedText: statsParts[1], watchedPercent, feedbackToken, isShort, isList, isLive, source,
       },
       fallbackChannel,
     );
@@ -333,7 +442,12 @@
     let durationText = readText(vr.lengthText);
     let shortsOverlay = false;
     let isLive = Array.isArray(vr.badges) && vr.badges.some((b) => String(b?.metadataBadgeRenderer?.style || "").includes("LIVE"));
+    let watchedPercent = 0;
     for (const ov of vr.thumbnailOverlays || []) {
+      const rp = ov?.thumbnailOverlayResumePlaybackRenderer;
+      if (rp && rp.percentDurationWatched != null && !watchedPercent) {
+        watchedPercent = normalizeWatchedPercent(rp.percentDurationWatched);
+      }
       const ts = ov?.thumbnailOverlayTimeStatusRenderer;
       if (!ts) continue;
       const style = String(ts.style || "");
@@ -353,12 +467,15 @@
         vr.channelThumbnail?.thumbnails?.at(-1)?.url ||
         "",
     );
+    const feedbackToken = extractVideoRendererFeedbackToken(vr.menu);
 
     return finalizeVideo(
       {
         videoId, title, thumbnail, durationText, durationSec, channelName, channelAvatar, ...route,
         viewsText: readText(vr.shortViewCountText) || readText(vr.viewCountText),
         publishedText: readText(vr.publishedTimeText),
+        watchedPercent,
+        feedbackToken,
         isShort, isList, isLive, source,
       },
       fallbackChannel,
@@ -599,7 +716,39 @@
     try { return await channelsInflight; } finally { channelsInflight = null; }
   };
 
-  const handlers = { getSubscriptionsFeed, fetchMoreSubscriptions, searchVideos, getChannelVideos, getSubscribedChannels };
+  const addToWatchLater = async ({ videoId } = {}) => {
+    const id = String(videoId || "").trim();
+    if (!id) throw new Error("Missing videoId");
+    const res = await innertubePost("browse/edit_playlist", {
+      playlistId: "WL",
+      actions: [{ action: "ACTION_ADD_VIDEO", addedVideoId: id }],
+    });
+    if (res?.error || (typeof res?.status === "string" && res.status && res.status !== "STATUS_SUCCEEDED")) {
+      throw new Error(res?.status || res?.error?.message || "Watch Later failed");
+    }
+    return { videoId: id };
+  };
+
+  const sendNotInterested = async ({ feedbackToken } = {}) => {
+    const token = String(feedbackToken || "").trim();
+    if (!token) return { sent: false };
+    const res = await innertubePost("feedback", { feedbackTokens: [token] });
+    const responses = Array.isArray(res?.feedbackResponses) ? res.feedbackResponses : null;
+    if (res?.error || (responses && responses.length > 0 && responses.some((r) => r?.isProcessed === false))) {
+      throw new Error(res?.error?.message || "Feedback not processed");
+    }
+    return { sent: true };
+  };
+
+  const handlers = {
+    getSubscriptionsFeed,
+    fetchMoreSubscriptions,
+    searchVideos,
+    getChannelVideos,
+    getSubscribedChannels,
+    addToWatchLater,
+    sendNotInterested,
+  };
 
   document.addEventListener(REQ_EVENT, async (event) => {
     let req;
