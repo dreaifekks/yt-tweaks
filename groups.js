@@ -1,12 +1,19 @@
 // Native-feeling two-level channel grouping UI on youtube.com:
 //   - assign pill button & compact dropdown on Watch, Channel, and /feed/channels pages
 //   - two-level group tree with inline management in the left sidebar (ytd-guide-renderer)
-//   - real-time Home and Subscriptions feed filtering via [data-ytt-group-hidden] + top filter bar
+//   - unified persistent top group tab bar, topic-expanded Home filtering, and bounded auto-pagination
 (() => {
   const SESSION_FILTER_KEY = "ytt-active-group-filter";
   const CHANNEL_LINK_SEL = 'a[href^="/@"], a[href^="/channel/"], a[href^="/c/"], a[href^="/user/"]';
   const NON_AUTHOR_ANCESTOR_SEL = "h3, #video-title, #video-title-link, .yt-lockup-metadata-view-model__title, #description-text";
+  const TITLE_SEL = "#video-title, .yt-lockup-metadata-view-model__title, h3";
+  const FALLBACK_AUTHOR_SEL = "ytd-channel-name #text, ytd-channel-name, .yt-content-metadata-view-model__metadata-text";
   const FEED_ITEM_SEL = "ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-video-renderer";
+  const TARGET_VISIBLE_COUNT = 16;
+  const MAX_PUMP_BATCHES = 6;
+  const PUMP_INTERVAL_MS = 450;
+  const MAX_STALL_TICKS = 2;
+  const MAX_AUTO_TAGS_DISPLAY = 24;
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   let state = YTTGroups.emptyState();
@@ -27,14 +34,38 @@
   let renaming = null; // { id, parentId }
   let pendingDeleteId = null;
   let channelsDrawerOpen = false;
+  let keywordsDrawerOpen = false;
+  const feedModeOverrides = { home: null, subscriptions: null };
   let lastSidebarSig = "";
   let lastFilterBarSig = "";
+  let lastFilterBarActiveId = "";
+  let lastFilterMetaText = "";
+  let lastVisibleCount = 0;
+  let lastChannelCount = 0;
+  let cachedMatcherState = null;
+  let cachedMatcherTargetId = "";
+  let cachedMatcher = null;
   let hasAppliedFilter = false;
   let rafQueued = false;
 
+  // Bounded auto-continuation pump state.
+  let pumpTimer = 0;
+  let pumpSeq = 0;
+  let isPumping = false;
+  let pumpBatches = 0;
+  let pumpStallTicks = 0;
+  let pumpLastTotalCards = 0;
+  let pumpLastTriggerAt = 0;
+  let pumpBudgetExhausted = false;
+  let lastPumpKey = "";
+
   const setActiveFilter = (id) => {
-    activeFilterId = id || "";
-    channelsDrawerOpen = false;
+    const next = id || "";
+    if (next !== activeFilterId) {
+      channelsDrawerOpen = false;
+      keywordsDrawerOpen = false;
+    }
+    activeFilterId = next;
     try {
       if (activeFilterId) sessionStorage.setItem(SESSION_FILTER_KEY, activeFilterId);
       else sessionStorage.removeItem(SESSION_FILTER_KEY);
@@ -422,14 +453,29 @@
 
   // ---- Left sidebar group tree (#ytt-guide-groups) --------------------------------------
 
-  const getActiveFeedBrowse = () => {
+  const getActiveFeedInfo = () => {
     if (location.pathname.startsWith("/feed/subscriptions")) {
-      return document.querySelector('ytd-browse[page-subtype="subscriptions"]:not([hidden])');
+      const browse = document.querySelector('ytd-browse[page-subtype="subscriptions"]:not([hidden])');
+      return browse ? { browse, feedType: "subscriptions" } : null;
     }
     if (location.pathname === "/") {
-      return document.querySelector('ytd-browse[page-subtype="home"]:not([hidden])');
+      const browse = document.querySelector('ytd-browse[page-subtype="home"]:not([hidden])');
+      return browse ? { browse, feedType: "home" } : null;
     }
     return null;
+  };
+
+  const getActiveFeedBrowse = () => getActiveFeedInfo()?.browse || null;
+
+  const getFeedMode = (feedType) => feedModeOverrides[feedType] || (feedType === "home" ? "topic" : "channels");
+
+  const getCachedTopicMatcher = (targetId) => {
+    if (cachedMatcherState !== state || cachedMatcherTargetId !== targetId || !cachedMatcher) {
+      cachedMatcherState = state;
+      cachedMatcherTargetId = targetId;
+      cachedMatcher = YTTGroups.buildTopicMatcher(state, targetId);
+    }
+    return cachedMatcher;
   };
 
   const selectSidebarFilter = (targetId) => {
@@ -807,11 +853,14 @@
     root.append(list);
   };
 
-  // ---- Real-time feed filtering & top filter bar (.ytt-filter-bar) ----------------------
+  // ---- Real-time feed filtering, persistent top tab bar, & continuation pump ------------
 
   const clearHiddenAttributes = (scope = document) => {
     for (const node of scope.querySelectorAll("[data-ytt-group-hidden]")) {
       node.removeAttribute("data-ytt-group-hidden");
+    }
+    for (const node of scope.querySelectorAll("[data-ytt-topic-match]")) {
+      node.removeAttribute("data-ytt-topic-match");
     }
   };
 
@@ -821,33 +870,180 @@
     }
   };
 
-  const renderFilterBar = (browse, target, visibleCount) => {
+  const hasActiveContinuation = (browse) => {
+    if (!browse) return false;
+    for (const cont of browse.querySelectorAll("ytd-continuation-item-renderer")) {
+      if (!cont.closest("[hidden]")) return true;
+    }
+    return false;
+  };
+
+  const formatFilterMeta = (visibleCount, channelCount, pumping) =>
+    `显示 ${visibleCount} 个视频 · ${channelCount} 个频道${pumping ? " · 正在加载更多…" : ""}`;
+
+  const updateFilterBarMetaInPlace = (browse, visibleCount, channelCount) => {
+    lastVisibleCount = visibleCount;
+    lastChannelCount = channelCount;
+    const text = formatFilterMeta(visibleCount, channelCount, isPumping);
+    if (text === lastFilterMetaText) return;
+    const metaEl = (browse || document).querySelector(".ytt-filter-bar .ytt-filter-bar-meta");
+    if (metaEl) {
+      metaEl.textContent = text;
+      lastFilterMetaText = text;
+    }
+  };
+
+  const stopContinuationPump = (exhaust = false, browse = null) => {
+    clearTimeout(pumpTimer);
+    pumpTimer = 0;
+    const wasPumping = isPumping;
+    isPumping = false;
+    if (exhaust) pumpBudgetExhausted = true;
+    if (wasPumping) updateFilterBarMetaInPlace(browse, lastVisibleCount, lastChannelCount);
+  };
+
+  const resetContinuationPumpBudget = () => {
+    clearTimeout(pumpTimer);
+    pumpTimer = 0;
+    isPumping = false;
+    pumpBatches = 0;
+    pumpStallTicks = 0;
+    pumpLastTotalCards = 0;
+    pumpLastTriggerAt = 0;
+    pumpBudgetExhausted = false;
+  };
+
+  const triggerContinuationSignal = () => {
+    document.documentElement.dataset.yttPumpContinuation = String(++pumpSeq);
+  };
+
+  const ensureFilterBarMounted = (browse) => {
+    const richGrid = browse.querySelector("ytd-rich-grid-renderer");
+    const gridContents = richGrid?.querySelector(":scope > #contents");
+    const fallbackGrid = !gridContents ? browse.querySelector("ytd-rich-grid-renderer, ytd-section-list-renderer") : null;
+    let bar = browse.querySelector(".ytt-filter-bar");
+    if (!bar) {
+      bar = el("div", { className: "ytt-filter-bar" });
+      lastFilterBarSig = "";
+      lastFilterMetaText = "";
+    }
+    // Place inside ytd-rich-grid-renderer right before #contents so the bar spans full grid
+    // width below YouTube's fixed chip header without entering #contents.children.
+    if (richGrid && gridContents) {
+      if (bar.parentElement !== richGrid || bar.nextElementSibling !== gridContents) {
+        richGrid.insertBefore(bar, gridContents);
+      }
+    } else if (fallbackGrid && fallbackGrid.parentElement) {
+      if (bar.parentElement !== fallbackGrid.parentElement || bar.nextElementSibling !== fallbackGrid) {
+        fallbackGrid.parentElement.insertBefore(bar, fallbackGrid);
+      }
+    } else if (bar.parentElement !== browse) {
+      browse.prepend(bar);
+    }
+    removeFilterBars(bar);
+    return bar;
+  };
+
+  const buildGroupTabs = (target) => {
+    const tabs = [
+      el("button", {
+        type: "button",
+        className: activeFilterId === "" ? "ytt-group-tab ytt-active" : "ytt-group-tab",
+        dataset: { yttTabId: "" },
+        "aria-pressed": String(activeFilterId === ""),
+        textContent: "全部",
+        onClick: () => {
+          if (activeFilterId !== "") {
+            setActiveFilter("");
+            reconcileFeedAndSidebar();
+          }
+        },
+      }),
+    ];
+    for (const g of state.groups) {
+      const isActive = activeFilterId === g.id || target?.group.id === g.id;
+      tabs.push(
+        el("button", {
+          type: "button",
+          className: isActive ? "ytt-group-tab ytt-active" : "ytt-group-tab",
+          dataset: { yttTabId: g.id },
+          "aria-pressed": String(isActive),
+          textContent: g.name,
+          onClick: () => {
+            setActiveFilter(activeFilterId === g.id ? "" : g.id);
+            reconcileFeedAndSidebar();
+          },
+        }),
+      );
+    }
+    return el("div", { className: "ytt-group-tabs", role: "tablist" }, ...tabs);
+  };
+
+  const renderFilterBar = (browse, target, visibleCount, feedType) => {
+    const bar = ensureFilterBarMounted(browse);
+    bar.classList.toggle("ytt-filter-bar-active", Boolean(target));
+
+    if (!target) {
+      const sig = JSON.stringify({
+        view: "tabs",
+        feedType,
+        groups: state.groups.map((g) => `${g.id}:${g.name}`),
+      });
+      if (sig === lastFilterBarSig) return;
+      const prevScrollLeft = bar.querySelector(".ytt-group-tabs")?.scrollLeft || 0;
+      lastFilterBarSig = sig;
+      lastFilterBarActiveId = "";
+      lastFilterMetaText = "";
+      const tabsEl = buildGroupTabs(null);
+      bar.replaceChildren(tabsEl);
+      if (prevScrollLeft > 0) tabsEl.scrollLeft = prevScrollLeft;
+      return;
+    }
+
     const channels = YTTGroups.getGroupChannels(state, activeFilterId);
     const parentGroup = target.group;
     const title = target.kind === "subgroup" ? `${parentGroup.name} / ${target.subgroup.name}` : parentGroup.name;
-
-    let bar = browse.querySelector(".ytt-filter-bar");
-    const grid = browse.querySelector("ytd-rich-grid-renderer, ytd-section-list-renderer");
-    if (!bar) {
-      bar = el("div", { className: "ytt-filter-bar" });
-      if (grid && grid.parentElement) grid.parentElement.insertBefore(bar, grid);
-      else browse.prepend(bar);
-      lastFilterBarSig = "";
-    }
-    removeFilterBars(bar);
+    const mode = getFeedMode(feedType);
+    const targetCustomKeywords = YTTGroups.getTargetKeywords(state, activeFilterId);
+    const matcher = getCachedTopicMatcher(activeFilterId);
 
     const sig = JSON.stringify({
+      view: "active",
+      feedType,
+      mode,
       id: activeFilterId,
       title,
-      visibleCount,
+      groups: state.groups.map((g) => `${g.id}:${g.name}`),
       subs: parentGroup.subgroups.map((s) => `${s.id}:${s.name}`),
-      ch: channels.map((c) => `${c.key}:${c.name}:${c.avatar || ""}`),
-      open: channelsDrawerOpen,
+      chCount: channels.length,
+      ch: channelsDrawerOpen ? channels.map((c) => `${c.key}:${c.name}:${c.avatar || ""}`) : null,
+      kw: targetCustomKeywords,
+      scopedKw: keywordsDrawerOpen ? matcher.customKeywords : null,
+      autoKw: keywordsDrawerOpen ? matcher.autoTerms.slice(0, MAX_AUTO_TAGS_DISPLAY + 1) : null,
+      chOpen: channelsDrawerOpen,
+      kwOpen: keywordsDrawerOpen,
     });
-    if (sig === lastFilterBarSig) return;
-    lastFilterBarSig = sig;
+    if (sig === lastFilterBarSig) {
+      updateFilterBarMetaInPlace(browse, visibleCount, channels.length);
+      return;
+    }
 
-    bar.replaceChildren();
+    // Preserve active keyword input value and cursor across background state updates.
+    let savedDraft = null;
+    if (keywordsDrawerOpen && activeFilterId === lastFilterBarActiveId) {
+      const prevInput = bar.querySelector(".ytt-keyword-input");
+      if (prevInput) {
+        savedDraft = {
+          value: prevInput.value,
+          focused: document.activeElement === prevInput,
+          selStart: prevInput.selectionStart,
+          selEnd: prevInput.selectionEnd,
+        };
+      }
+    }
+
+    lastFilterBarSig = sig;
+    lastFilterBarActiveId = activeFilterId;
 
     const pills = [];
     if (parentGroup.subgroups.length > 0) {
@@ -855,7 +1051,7 @@
         el("button", {
           type: "button",
           className: activeFilterId === parentGroup.id ? "ytt-filter-pill ytt-active" : "ytt-filter-pill",
-          textContent: "全部",
+          textContent: `全部 ${parentGroup.name}`,
           onClick: () => {
             if (activeFilterId !== parentGroup.id) {
               setActiveFilter(parentGroup.id);
@@ -881,46 +1077,164 @@
       }
     }
 
-    const mainRow = el(
+    const modeToggle = el(
       "div",
-      { className: "ytt-filter-bar-main" },
-      el(
-        "div",
-        { className: "ytt-filter-bar-info" },
-        el("span", { className: "ytt-filter-bar-title", textContent: title }),
-        el("span", {
-          className: "ytt-filter-bar-meta",
-          textContent: channels.length === 0 ? "0 个频道" : `显示 ${visibleCount} 个视频 · ${channels.length} 个频道`,
-        }),
-      ),
-      pills.length > 0 ? el("div", { className: "ytt-filter-pills" }, ...pills) : null,
-      el(
-        "div",
-        { className: "ytt-filter-bar-actions" },
-        el("button", {
-          type: "button",
-          className: channelsDrawerOpen ? "ytt-filter-action ytt-active" : "ytt-filter-action",
-          dataset: { yttAction: "toggle-channels" },
-          textContent: `组内频道 (${channels.length})`,
-          onClick: () => {
-            channelsDrawerOpen = !channelsDrawerOpen;
+      { className: "ytt-mode-toggle", role: "group", "aria-label": "筛选模式" },
+      el("button", {
+        type: "button",
+        className: mode === "topic" ? "ytt-mode-btn ytt-active" : "ytt-mode-btn",
+        dataset: { yttMode: "topic" },
+        textContent: "含同主题推荐",
+        onClick: () => {
+          if (getFeedMode(feedType) !== "topic") {
+            feedModeOverrides[feedType] = "topic";
             lastFilterBarSig = "";
             applyFeedFilter();
-          },
-        }),
-        el("button", {
-          type: "button",
-          className: "ytt-filter-action ytt-filter-clear",
-          dataset: { yttAction: "clear-filter" },
-          textContent: "清除筛选",
-          onClick: () => {
-            setActiveFilter("");
-            reconcileFeedAndSidebar();
-          },
-        }),
+          }
+        },
+      }),
+      el("button", {
+        type: "button",
+        className: mode === "channels" ? "ytt-mode-btn ytt-active" : "ytt-mode-btn",
+        dataset: { yttMode: "channels" },
+        textContent: "仅组内频道",
+        onClick: () => {
+          if (getFeedMode(feedType) !== "channels") {
+            feedModeOverrides[feedType] = "channels";
+            lastFilterBarSig = "";
+            applyFeedFilter();
+          }
+        },
+      }),
+    );
+
+    const metaText = formatFilterMeta(visibleCount, channels.length, isPumping);
+    lastVisibleCount = visibleCount;
+    lastChannelCount = channels.length;
+    lastFilterMetaText = metaText;
+
+    const subbar = el(
+      "div",
+      { className: "ytt-filter-subbar" },
+      el(
+        "div",
+        { className: "ytt-filter-bar-main" },
+        el(
+          "div",
+          { className: "ytt-filter-bar-info" },
+          el("span", { className: "ytt-filter-bar-title", textContent: title }),
+          el("span", { className: "ytt-filter-bar-meta", textContent: metaText }),
+        ),
+        pills.length > 0 ? el("div", { className: "ytt-filter-pills" }, ...pills) : null,
+        el(
+          "div",
+          { className: "ytt-filter-bar-actions" },
+          modeToggle,
+          el("button", {
+            type: "button",
+            className: keywordsDrawerOpen ? "ytt-filter-action ytt-active" : "ytt-filter-action",
+            dataset: { yttAction: "toggle-keywords" },
+            textContent: targetCustomKeywords.length > 0 ? `主题词 (${targetCustomKeywords.length})` : "主题词",
+            onClick: () => {
+              keywordsDrawerOpen = !keywordsDrawerOpen;
+              if (keywordsDrawerOpen) channelsDrawerOpen = false;
+              lastFilterBarSig = "";
+              applyFeedFilter();
+              if (keywordsDrawerOpen) bar.querySelector(".ytt-keyword-input")?.focus();
+            },
+          }),
+          el("button", {
+            type: "button",
+            className: channelsDrawerOpen ? "ytt-filter-action ytt-active" : "ytt-filter-action",
+            dataset: { yttAction: "toggle-channels" },
+            textContent: `组内频道 (${channels.length})`,
+            onClick: () => {
+              channelsDrawerOpen = !channelsDrawerOpen;
+              if (channelsDrawerOpen) keywordsDrawerOpen = false;
+              lastFilterBarSig = "";
+              applyFeedFilter();
+            },
+          }),
+          el("button", {
+            type: "button",
+            className: "ytt-filter-action ytt-filter-clear",
+            dataset: { yttAction: "clear-filter" },
+            textContent: "清除筛选",
+            onClick: () => {
+              setActiveFilter("");
+              reconcileFeedAndSidebar();
+            },
+          }),
+        ),
       ),
     );
-    bar.append(mainRow);
+
+    const children = [buildGroupTabs(target), subbar];
+
+    if (keywordsDrawerOpen) {
+      const kwInput = el("input", {
+        type: "text",
+        className: "ytt-keyword-input",
+        placeholder: "添加关键词或 /regex/i…",
+        maxLength: 80,
+      });
+      stopTypingKeys(kwInput);
+      const kwForm = el(
+        "form",
+        {
+          className: "ytt-keyword-form",
+          onSubmit: async (e) => {
+            e.preventDefault();
+            const kw = kwInput.value.trim();
+            if (!kw) return;
+            kwInput.value = "";
+            await YTTGroups.addTargetKeyword(activeFilterId, kw);
+          },
+        },
+        kwInput,
+        el("button", { type: "submit", className: "ytt-keyword-submit", textContent: "+ 添加关键词" }),
+      );
+
+      const customChips = targetCustomKeywords.map((kw) =>
+        el(
+          "span",
+          { className: "ytt-keyword-chip", dataset: { keyword: kw } },
+          el("span", { className: "ytt-keyword-chip-text", textContent: kw }),
+          el("button", {
+            type: "button",
+            className: "ytt-keyword-chip-remove",
+            title: "删除关键词",
+            textContent: "×",
+            onClick: async () => {
+              await YTTGroups.removeTargetKeyword(activeFilterId, kw);
+            },
+          }),
+        ),
+      );
+
+      const ownSet = new Set(targetCustomKeywords);
+      const inheritedCustom = matcher.customKeywords.filter((kw) => !ownSet.has(kw));
+      const shownAuto = matcher.autoTerms.slice(0, MAX_AUTO_TAGS_DISPLAY);
+      const extraAutoCount = matcher.autoTerms.length - shownAuto.length;
+
+      const autoTags = [
+        ...inheritedCustom.map((kw) => el("span", { className: "ytt-keyword-tag ytt-keyword-tag-inherited", textContent: kw })),
+        ...shownAuto.map((term) => el("span", { className: "ytt-keyword-tag", textContent: term })),
+      ];
+      if (extraAutoCount > 0) {
+        autoTags.push(el("span", { className: "ytt-keyword-tag ytt-keyword-tag-more", textContent: `+${extraAutoCount}` }));
+      }
+
+      const drawer = el(
+        "div",
+        { className: "ytt-filter-keywords" },
+        el("div", { className: "ytt-keyword-row" }, kwForm, ...customChips),
+        autoTags.length > 0
+          ? el("div", { className: "ytt-keyword-auto" }, el("span", { className: "ytt-keyword-auto-label", textContent: "自动匹配词" }), ...autoTags)
+          : el("div", { className: "ytt-keyword-auto" }, el("span", { className: "ytt-filter-empty", textContent: "暂无自动匹配词，可在上方添加自定义关键词或 /regex/i。" })),
+      );
+      children.push(drawer);
+    }
 
     if (channelsDrawerOpen) {
       const drawer = el("div", { className: "ytt-filter-channels" });
@@ -951,25 +1265,66 @@
           );
         }
       }
-      bar.append(drawer);
+      children.push(drawer);
+    }
+
+    const prevScrollLeft = bar.querySelector(".ytt-group-tabs")?.scrollLeft || 0;
+    bar.replaceChildren(...children);
+    if (prevScrollLeft > 0) {
+      const nextTabs = bar.querySelector(".ytt-group-tabs");
+      if (nextTabs) nextTabs.scrollLeft = prevScrollLeft;
+    }
+
+    if (savedDraft) {
+      const nextInput = bar.querySelector(".ytt-keyword-input");
+      if (nextInput) {
+        nextInput.value = savedDraft.value;
+        if (savedDraft.focused) {
+          nextInput.focus();
+          if (typeof savedDraft.selStart === "number" && typeof savedDraft.selEnd === "number") {
+            try {
+              nextInput.setSelectionRange(savedDraft.selStart, savedDraft.selEnd);
+            } catch {
+              // ignore selection range errors
+            }
+          }
+        }
+      }
     }
   };
 
-  const applyFeedFilter = () => {
+  const applyFeedFilter = ({ fromPumpTick = false } = {}) => {
     const target = activeFilterId ? YTTGroups.findTarget(state, activeFilterId) : null;
     if (stateLoaded && activeFilterId && !target) {
       setActiveFilter("");
     }
-    const browse = target ? getActiveFeedBrowse() : null;
-    if (!target || !browse) {
-      if (hasAppliedFilter) {
+    const feed = getActiveFeedInfo();
+    if (!feed || state.groups.length === 0) {
+      resetContinuationPumpBudget();
+      lastPumpKey = "";
+      if (hasAppliedFilter || document.querySelector(".ytt-filter-bar")) {
         clearHiddenAttributes(document);
         removeFilterBars();
         lastFilterBarSig = "";
+        lastFilterBarActiveId = "";
+        lastFilterMetaText = "";
         hasAppliedFilter = false;
       }
       return;
     }
+
+    const { browse, feedType } = feed;
+    if (!target) {
+      resetContinuationPumpBudget();
+      lastPumpKey = "";
+      if (hasAppliedFilter) {
+        clearHiddenAttributes(document);
+        hasAppliedFilter = false;
+      }
+      renderFilterBar(browse, null, 0, feedType);
+      return;
+    }
+
     hasAppliedFilter = true;
 
     // Ensure inactive browse containers don't keep stale group-hidden markers.
@@ -977,28 +1332,32 @@
       if (other !== browse) clearHiddenAttributes(other);
     }
 
+    const mode = getFeedMode(feedType);
     const allowedKeys = YTTGroups.getFilterKeys(state, activeFilterId);
     const handlelessTitleMap = YTTGroups.getHandlelessTitleMap(state, activeFilterId);
+    const topicMatcher = mode === "topic" ? getCachedTopicMatcher(activeFilterId) : null;
     const learnedPairs = [];
-    let visibleCount = 0;
+    const matchedItems = [];
+    let totalCards = 0;
 
     for (const item of browse.querySelectorAll(FEED_ITEM_SEL)) {
       if (item.matches("ytd-continuation-item-renderer")) continue;
+      totalCards++;
       const authorLinks = [];
       for (const a of item.querySelectorAll(CHANNEL_LINK_SEL)) {
         if (!a.closest(NON_AUTHOR_ANCESTOR_SEL)) authorLinks.push(a);
       }
-      let matched = false;
+      let matchedByChannel = false;
       if (allowedKeys.size > 0) {
         for (const a of authorLinks) {
           const k = YTTGroups.normalizeChannelKey(a.getAttribute("href"));
           if (k && allowedKeys.has(k)) {
-            matched = true;
+            matchedByChannel = true;
             break;
           }
         }
       }
-      if (!matched && handlelessTitleMap.size > 0) {
+      if (!matchedByChannel && handlelessTitleMap.size > 0) {
         for (const a of authorLinks) {
           const normTitle = YTTGroups.normalizeChannelTitle(a.textContent);
           if (!normTitle) continue;
@@ -1006,22 +1365,46 @@
           if (!candidates || candidates.length === 0) continue;
           const k = YTTGroups.normalizeChannelKey(a.getAttribute("href"));
           if (k && YTTGroups.findChannel(state, k)) continue;
-          matched = true;
+          matchedByChannel = true;
           if (k.startsWith("/@") && candidates.length === 1) {
             learnedPairs.push({ key: candidates[0].key, handle: k, byTitle: true });
           }
           break;
         }
       }
+
+      let matchedByTopic = false;
+      if (!matchedByChannel && topicMatcher) {
+        const titleText = item.querySelector(TITLE_SEL)?.textContent?.trim() || "";
+        if (titleText && topicMatcher.matches(titleText)) {
+          matchedByTopic = true;
+        } else {
+          for (const a of authorLinks) {
+            const authorText = a.textContent?.trim() || "";
+            if (authorText && topicMatcher.matches(authorText)) {
+              matchedByTopic = true;
+              break;
+            }
+          }
+          if (!matchedByTopic) {
+            const fallbackAuthor = item.querySelector(FALLBACK_AUTHOR_SEL)?.textContent?.trim() || "";
+            if (fallbackAuthor && topicMatcher.matches(fallbackAuthor)) {
+              matchedByTopic = true;
+            }
+          }
+        }
+      }
+
+      const matched = matchedByChannel || matchedByTopic;
       item.toggleAttribute("data-ytt-group-hidden", !matched);
-      if (matched && !item.hasAttribute("data-ytt-blocked")) visibleCount++;
+      item.toggleAttribute("data-ytt-topic-match", matchedByTopic);
+      if (matched && !item.hasAttribute("data-ytt-blocked") && !item.hidden) {
+        matchedItems.push(item);
+      }
     }
 
-    if (learnedPairs.length > 0) {
-      YTTGroups.learnChannelHandles(learnedPairs);
-    }
-
-    // Hide non-continuation shelves while keeping ytd-continuation-item-renderer active for scrolling.
+    // Hide non-continuation shelves before measuring layout visibility so matched cards nested
+    // inside hidden shelves never inflate visibleCount or prematurely halt auto-pagination.
     for (const shelf of browse.querySelectorAll("ytd-rich-section-renderer")) {
       const hasContinuation = Boolean(shelf.querySelector("ytd-continuation-item-renderer"));
       shelf.toggleAttribute("data-ytt-group-hidden", !hasContinuation);
@@ -1030,7 +1413,73 @@
       cont.removeAttribute("data-ytt-group-hidden");
     }
 
-    renderFilterBar(browse, target, visibleCount);
+    // Batch layout visibility reads after all DOM attribute writes so cards hidden directly by
+    // content.css (Shorts, mixes, playlists, games) or via ancestor hidden shelves are excluded.
+    let visibleCount = 0;
+    for (const item of matchedItems) {
+      if (item.getClientRects().length > 0) {
+        visibleCount++;
+      }
+    }
+
+    if (learnedPairs.length > 0) {
+      YTTGroups.learnChannelHandles(learnedPairs);
+    }
+
+    // Bounded auto-continuation pump when filtered feed has fewer than TARGET_VISIBLE_COUNT videos.
+    const scopedKeywordsSig = JSON.stringify(getCachedTopicMatcher(activeFilterId).customKeywords);
+    const pumpKey = `${feedType}|${activeFilterId}|${mode}|${scopedKeywordsSig}`;
+    if (pumpKey !== lastPumpKey) {
+      lastPumpKey = pumpKey;
+      resetContinuationPumpBudget();
+    }
+
+    const hasCont = hasActiveContinuation(browse);
+    if (visibleCount >= TARGET_VISIBLE_COUNT) {
+      stopContinuationPump(false, browse);
+    } else if (!hasCont) {
+      // Never exhaust budget merely because ytd-continuation-item-renderer hasn't mounted yet
+      // or was temporarily swapped during a YouTube render cycle; stop with zero active timers.
+      stopContinuationPump(false, browse);
+    } else if (fromPumpTick) {
+      pumpTimer = 0;
+      if (isPumping) {
+        if (totalCards > pumpLastTotalCards) {
+          pumpLastTotalCards = totalCards;
+          pumpStallTicks = 0;
+        } else {
+          pumpStallTicks++;
+        }
+        if (pumpStallTicks >= MAX_STALL_TICKS || pumpBatches >= MAX_PUMP_BATCHES) {
+          stopContinuationPump(true, browse);
+        } else {
+          pumpBatches++;
+          pumpLastTriggerAt = Date.now();
+          triggerContinuationSignal();
+          pumpTimer = setTimeout(() => applyFeedFilter({ fromPumpTick: true }), PUMP_INTERVAL_MS);
+        }
+      }
+    } else if (!isPumping && !pumpBudgetExhausted) {
+      if (pumpBatches >= MAX_PUMP_BATCHES) {
+        pumpBudgetExhausted = true;
+      } else {
+        const elapsed = Date.now() - pumpLastTriggerAt;
+        if (pumpBatches > 0 && elapsed < PUMP_INTERVAL_MS) {
+          isPumping = true;
+          pumpTimer = setTimeout(() => applyFeedFilter({ fromPumpTick: true }), PUMP_INTERVAL_MS - elapsed);
+        } else {
+          isPumping = true;
+          pumpLastTotalCards = totalCards;
+          pumpStallTicks = 0;
+          pumpBatches++;
+          pumpLastTriggerAt = Date.now();
+          triggerContinuationSignal();
+          pumpTimer = setTimeout(() => applyFeedFilter({ fromPumpTick: true }), PUMP_INTERVAL_MS);
+        }
+      }
+    }
+
+    renderFilterBar(browse, target, visibleCount, feedType);
   };
 
   // ---- Reconciliation & observers -------------------------------------------------------
@@ -1084,6 +1533,8 @@
     }
   });
 
+  const htmlObserver = new MutationObserver(scheduleReconcile);
+
   const startObserver = () => {
     if (!document.body) return;
     observer.observe(document.body, {
@@ -1091,6 +1542,10 @@
       subtree: true,
       attributes: true,
       attributeFilter: ["hidden", "href", "data-ytt-blocked"],
+    });
+    htmlObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-ytt-hide-shorts", "data-ytt-hide-games", "data-ytt-hide-lists", "data-ytt-hide-shelves"],
     });
   };
 
@@ -1118,8 +1573,27 @@
     if (openMenu && menuEl) positionMenu(menuEl, openMenu.anchorBtn);
   });
 
+  // Reset continuation pump budget only on trusted user scroll near page bottom;
+  // synthetic scroll events dispatched by grid.js must never bypass the 6-batch cap.
+  window.addEventListener(
+    "scroll",
+    (e) => {
+      if (!e.isTrusted) return;
+      if (!activeFilterId || !pumpBudgetExhausted || isPumping) return;
+      const browse = getActiveFeedBrowse();
+      if (!browse || !hasActiveContinuation(browse)) return;
+      const doc = document.documentElement;
+      const nearBottom = window.scrollY + window.innerHeight >= (doc.scrollHeight || 0) - 900;
+      if (!nearBottom) return;
+      resetContinuationPumpBudget();
+      applyFeedFilter();
+    },
+    { passive: true },
+  );
+
   window.addEventListener("yt-navigate-start", () => {
     closeMenu();
+    stopContinuationPump(false);
   });
 
   window.addEventListener("yt-navigate-finish", () => {

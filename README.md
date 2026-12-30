@@ -6,7 +6,7 @@ A small extension for Chrome and Safari that changes a few things on youtube.com
 - **Only videos among the videos.** The home feed and the list beside a video lose their Shorts, games (the "play while you watch" row included), mixes, playlists and albums, and the home feed loses the other shelves it puts between videos, such as breaking news. Each of the four groups has its own switch.
 - **Home videos filtered by words.** A list of words takes videos off the home feed when their title or channel name has one of them, whatever the case. An entry written `/like this/` is a regular expression.
 - **Playback speed at hand.** A button in the player's control bar shows the speed. Turn the wheel over it for faster or slower, click it to switch between 1× and the last other speed. Ctrl + wheel anywhere over the video does the same, and so do the `]` and `[` keys. The step and the lowest and highest speed are settings.
-- **Two-level channel groups and sidebar filtering.** Organize channels into groups and optional subgroups right from the watch page, channel headers, or `/feed/channels`. The left sidebar lists your group tree with inline create, rename, reorder, collapse, and delete controls. Picking a group or subgroup filters the home or subscriptions feed in real time and shows a top bar with quick subgroup pills and a channel drawer.
+- **Two-level channel groups, top tab bar, and topic-expanded feed filtering.** Organize channels into groups and optional subgroups right from the watch page, channel headers, or `/feed/channels`. Whenever you have groups, Home and Subscriptions show a persistent native-style `[ 全部 | groups... ]` top tab bar synced with the left-sidebar group tree (with inline create, rename, reorder, collapse, and delete controls). Picking a group expands a compact control row with subgroup pills, a `含同主题推荐` / `仅组内频道` mode switch (Home defaults to same-topic expansion using built-in multilingual domain terms plus per-group custom keywords and `/regex/i`), a channel drawer, and bounded auto-pagination that keeps fetching YouTube continuation batches when filtering hides most initial cards.
 - **Dual-layer group sync.** Groups mirror automatically across your browser profile through sharded `chrome.storage.sync` with last-write-wins merge and tombstones. For cross-browser backups or syncing via a cloud folder, the popup supports one-click JSON import/export and (in Chromium) binding a local `yt-tweaks-groups.json` file handle for two-way sync.
 
 The settings and sync controls are behind the toolbar icon. Changes apply to open YouTube tabs at once, without a reload.
@@ -53,9 +53,9 @@ Pushing a tag `v<version>`, matching `manifest.json`, builds the zip and the dmg
 | `settings.js` | Copies the settings from storage onto `<html>` as `data-ytt-*` attributes |
 | `content.css` | What's hidden, keyed on those attributes, the speed button, and channel group styles |
 | `filter.js` | The word list for the home feed |
-| `groups-store.js` | Two-level group model, sharded `storage.sync`, LWW merge, and JSON/file sync |
-| `groups.js` | Channel assign button/popover, left-sidebar group tree, and feed filter bar |
-| `grid.js` | The count of videos per row, inside YouTube's own grid code |
+| `groups-store.js` | Two-level group model, topic keyword matcher, sharded `storage.sync`, LWW merge, and JSON/file sync |
+| `groups.js` | Channel assign button/popover, left-sidebar group tree, top group tab bar, topic filter, and auto-pagination |
+| `grid.js` | The count of videos per row and MAIN-world continuation trigger inside YouTube's own grid code |
 | `speed.js` | The speed button, wheel and keys |
 | `popup.*` | The settings and sync controls behind the toolbar icon |
 

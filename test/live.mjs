@@ -458,6 +458,37 @@ if (onHomeGrid) {
   check("back on the home page: the rows are as before", gridOk(again), again);
   feed = await census(HOME);
   check("and still only videos", onlyVideos(feed), feed);
+
+  // Verify persistent top group tab bar on real YouTube Home (since 实测分组 exists now).
+  const topTabBar = await page.evaluate(() => {
+    const bar = document.querySelector('ytd-browse[page-subtype="home"]:not([hidden]) ytd-rich-grid-renderer > .ytt-filter-bar');
+    const rect = bar?.getBoundingClientRect();
+    const tabs = [...(bar?.querySelectorAll(".ytt-group-tab") || [])].map((b) => b.textContent.trim());
+    return {
+      present: Boolean(bar),
+      beforeContents: bar?.nextElementSibling?.id === "contents",
+      w: Math.round(rect?.width || 0),
+      h: Math.round(rect?.height || 0),
+      tabs,
+    };
+  });
+  check(
+    "live home mounts persistent top group tab bar before #contents with visible full-width layout",
+    topTabBar.present && topTabBar.beforeContents && topTabBar.w > 400 && topTabBar.h > 24 && topTabBar.tabs[0] === "全部" && topTabBar.tabs.includes("实测分组"),
+    topTabBar,
+  );
+  if (topTabBar.present) {
+    await page.locator('.ytt-group-tab', { hasText: "实测分组" }).click();
+    await page.waitForSelector(".ytt-filter-subbar", { timeout: 5000 }).catch(() => {});
+    const activeTabCheck = await page.evaluate(() => ({
+      hasSubbar: Boolean(document.querySelector(".ytt-filter-subbar")),
+      mode: document.querySelector(".ytt-mode-btn.ytt-active")?.dataset.yttMode || "",
+    }));
+    check("clicking live home group tab activates filter subbar defaulting to topic mode", activeTabCheck.hasSubbar && activeTabCheck.mode === "topic", activeTabCheck);
+    await page.screenshot({ path: path.join(shots, "home-group-tabs.png") });
+    await page.locator('.ytt-group-tab', { hasText: "全部" }).click();
+    await page.waitForTimeout(400);
+  }
 }
 await page.screenshot({ path: path.join(shots, "home-again.png") });
 check("no errors on the page from the extension", !errors.some((e) => e.includes("ytt") || e.includes(id)), errors.slice(0, 3));

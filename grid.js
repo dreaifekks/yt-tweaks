@@ -9,6 +9,41 @@
   const html = document.documentElement;
   const columns = (width) => Math.min(Number(html.dataset.yttMaxColumns), Math.max(1, Math.floor((width + GAP) / (Number(html.dataset.yttCardWidth) + GAP))));
 
+  // Trigger YouTube's Polymer continuation loader when isolated-world group filtering hides
+  // most initial cards and stalls the viewport IntersectionObserver.
+  const pumpContinuations = () => {
+    if (!html.dataset.yttPumpContinuation) return;
+    const conts = document.querySelectorAll("ytd-browse:not([hidden]) ytd-continuation-item-renderer");
+    let touched = false;
+    for (const cont of conts) {
+      if (cont.closest("[hidden]")) continue;
+      touched = true;
+      const ctrl = cont.polymerController || cont;
+      try {
+        if (typeof ctrl.triggerContinuation === "function") {
+          ctrl.triggerContinuation();
+        } else if (typeof ctrl.onShow === "function") {
+          ctrl.onShow();
+        } else if (typeof ctrl.onVisible === "function") {
+          ctrl.onVisible();
+        }
+        if (!ctrl.spinnerActive && typeof ctrl.initializeIntersectionObserver === "function") {
+          ctrl.initializeIntersectionObserver();
+        }
+      } catch {
+        // ignore YouTube internal continuation errors
+      }
+      cont.dispatchEvent(new CustomEvent("ytt-load-more", { bubbles: true }));
+    }
+    if (touched) {
+      window.dispatchEvent(new Event("scroll"));
+    }
+  };
+
+  new MutationObserver(() => {
+    pumpContinuations();
+  }).observe(html, { attributeFilter: ["data-ytt-pump-continuation"] });
+
   customElements.whenDefined("ytd-rich-grid-renderer").then(() => {
     const proto = Object.getPrototypeOf(document.createElement("ytd-rich-grid-renderer").polymerController);
     const refresh = proto.refreshGridLayout;

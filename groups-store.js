@@ -16,9 +16,86 @@
   const IDB_KEY = "groupsFile";
   const TABS_RE = /(?:\/(?:videos|shorts|streams|playlists|community|featured|about|releases|podcasts))+$/i;
   const ALLOWED_IMPORT_KEYS = new Set(["version", "updatedAt", "groups", "channels", "tombstones"]);
-  const ALLOWED_GROUP_KEYS = new Set(["id", "name", "order", "collapsed", "updatedAt", "subgroups"]);
-  const ALLOWED_SUBGROUP_KEYS = new Set(["id", "name", "order", "updatedAt"]);
+  const ALLOWED_GROUP_KEYS = new Set(["id", "name", "order", "collapsed", "updatedAt", "subgroups", "keywords"]);
+  const ALLOWED_SUBGROUP_KEYS = new Set(["id", "name", "order", "updatedAt", "keywords"]);
   const ALLOWED_CHANNEL_KEYS = new Set(["key", "name", "avatar", "handle", "channelId", "memberships", "updatedAt"]);
+
+  const ASCII_ALNUM_RE = /^[A-Za-z0-9]+$/;
+  const TOPIC_TOKEN_RE = /[A-Za-z0-9]+|[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]+|[\p{L}\p{N}]+/gu;
+  const SHORT_EN_STOPWORDS = new Set([
+    "it", "is", "in", "on", "at", "to", "or", "an", "as", "be", "by", "do", "go", "if",
+    "me", "my", "no", "of", "so", "up", "us", "we", "all", "and", "are", "but", "can",
+    "for", "get", "has", "how", "its", "new", "not", "now", "one", "our", "out", "see",
+    "the", "too", "try", "two", "use", "was", "way", "who", "why", "you",
+  ]);
+  const GROUP_NAME_STOPWORDS = new Set(["with", "from", "that", "this", "about", "into", "over"]);
+  const CHANNEL_NOISE_WORDS = new Set([
+    "official", "channel", "channels", "ch", "tv", "games", "game", "gaming",
+    "studio", "studios", "live", "music", "video", "videos", "clip", "clips",
+    "vlog", "vlogs", "media", "network", "world", "daily", "club", "hub",
+    "lab", "labs", "show", "plus", "pro", "hd", "hq", "with", "from", "your",
+    "best", "top", "real", "true", "公式", "チャンネル", "サブ", "切り抜き",
+    "官方", "频道", "官方频道", "视频", "工作室", "直播",
+  ]);
+  const TOPIC_DOMAIN_RULES = [
+    {
+      re: /(?<![A-Za-z0-9])(?:gal|galchan|galclub|vn|galgame)(?![A-Za-z0-9])/i,
+      terms: ["galgame", "美少女ゲーム", "ノベルゲーム", "エロゲ", "visual novel", "adv"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])(?:vtubers?|vup)(?![A-Za-z0-9])/i,
+      terms: ["vtuber", "バーチャル", "切り抜き", "歌枠", "配信", "hololive", "nijisanji", "ぶいすぽ"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])mmd(?![A-Za-z0-9])/i,
+      terms: ["mmd", "mikumikudance", "3dcg"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])(?:it|dev|code)(?![A-Za-z0-9])/i,
+      terms: ["programming", "coding", "developer", "software", "llm", "rust", "typescript", "linux", "编程", "开发", "架构"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])(?:crypto|web3)(?![A-Za-z0-9])/i,
+      terms: ["crypto", "web3", "defi", "bitcoin", "btc", "ethereum", "eth", "solana", "区块链", "加密"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])(?:econom(?:y|i[a-z]*)|finance|financial)(?![A-Za-z0-9])/i,
+      terms: ["财经", "经济", "宏观", "美股", "日股", "汇率", "投资", "economy", "finance", "market"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])(?:immigration|immigrat[a-z]*)(?![A-Za-z0-9])/i,
+      terms: ["移民", "签证", "永住", "高度人才", "海外生活", "visa", "immigration"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])(?:jp[-_\s]?live|japan)(?![A-Za-z0-9])/i,
+      terms: ["日本", "東京", "秋葉原", "akihabara", "在日", "日本生活"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])languages?(?![A-Za-z0-9])/i,
+      terms: ["日语", "英语", "日本語", "english", "pronunciation", "语法", "听力"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])(?:govtalk|information|talk)(?![A-Za-z0-9])/i,
+      terms: ["时政", "新闻", "深度", "评论", "解读"],
+    },
+  ];
+  const MAX_CHANNEL_AUX_TERMS = 60;
+
+  const escapeRegExp = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  const normalizeKeywords = (raw) => {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+    return out;
+  };
 
   const encoder = new TextEncoder();
   const utf8Bytes = (str) => encoder.encode(str).length;
@@ -192,16 +269,22 @@
         const sId = typeof s.id === "string" && s.id.trim() ? s.id.trim() : uid("s");
         const sUpdatedAt = Number.isFinite(s.updatedAt) && s.updatedAt > 0 ? s.updatedAt : updatedAt;
         const sOrder = Number.isFinite(s.order) ? s.order : j;
+        const sKeywords = normalizeKeywords(s.keywords);
         const prevSub = subMap.get(sId);
         if (!prevSub || sUpdatedAt >= prevSub.updatedAt) {
-          subMap.set(sId, { id: sId, name: sName, order: sOrder, updatedAt: sUpdatedAt });
+          const subObj = { id: sId, name: sName, order: sOrder, updatedAt: sUpdatedAt };
+          if (sKeywords.length > 0) subObj.keywords = sKeywords;
+          subMap.set(sId, subObj);
         }
       }
       const subgroups = [...subMap.values()].sort((a, b) => a.order - b.order || cmpStr(a.id, b.id));
+      const gKeywords = normalizeKeywords(g.keywords);
 
       const prevGroup = groupMap.get(id);
       if (!prevGroup || updatedAt >= prevGroup.updatedAt) {
-        groupMap.set(id, { id, name, order, collapsed, updatedAt, subgroups });
+        const groupObj = { id, name, order, collapsed, updatedAt, subgroups };
+        if (gKeywords.length > 0) groupObj.keywords = gKeywords;
+        groupMap.set(id, groupObj);
       }
     }
 
@@ -265,7 +348,7 @@
     for (const gid of groupIds) {
       const ga = aGroups.get(gid);
       const gb = bGroups.get(gid);
-      const win = pickNewer(ga, gb, (g) => `${g.name}\0${g.order}\0${g.collapsed ? 1 : 0}`);
+      const win = pickNewer(ga, gb, (g) => JSON.stringify([g.name, g.order, g.collapsed ? 1 : 0, g.keywords || []]));
       if ((allTombstones[gid] || 0) >= win.updatedAt) continue;
 
       const aSubs = new Map((ga?.subgroups || []).map((s) => [s.id, s]));
@@ -273,19 +356,23 @@
       const subIds = new Set([...aSubs.keys(), ...bSubs.keys()]);
       const subgroups = [];
       for (const sid of subIds) {
-        const sWin = pickNewer(aSubs.get(sid), bSubs.get(sid), (s) => `${s.name}\0${s.order}`);
+        const sWin = pickNewer(aSubs.get(sid), bSubs.get(sid), (s) => JSON.stringify([s.name, s.order, s.keywords || []]));
         if ((allTombstones[sid] || 0) >= sWin.updatedAt) continue;
-        subgroups.push({ id: sWin.id, name: sWin.name, order: sWin.order, updatedAt: sWin.updatedAt });
+        const subObj = { id: sWin.id, name: sWin.name, order: sWin.order, updatedAt: sWin.updatedAt };
+        if (sWin.keywords?.length > 0) subObj.keywords = [...sWin.keywords];
+        subgroups.push(subObj);
       }
       subgroups.sort((x, y) => x.order - y.order || cmpStr(x.id, y.id));
-      groups.push({
+      const groupObj = {
         id: win.id,
         name: win.name,
         order: win.order,
         collapsed: win.collapsed,
         updatedAt: win.updatedAt,
         subgroups,
-      });
+      };
+      if (win.keywords?.length > 0) groupObj.keywords = [...win.keywords];
+      groups.push(groupObj);
     }
     groups.sort((x, y) => x.order - y.order || cmpStr(x.id, y.id));
 
@@ -442,10 +529,13 @@
       const subs = [];
       for (const sg of g.subgroups) {
         idToIdx.set(sg.id, idx++);
-        subs.push([sg.id, sg.name, sg.order, sg.updatedAt - t0]);
+        const sRow = [sg.id, sg.name, sg.order, sg.updatedAt - t0];
+        if (sg.keywords?.length > 0) sRow.push(sg.keywords);
+        subs.push(sRow);
       }
       const row = [g.id, g.name, g.order, g.collapsed ? 1 : 0, g.updatedAt - t0];
-      if (subs.length > 0) row.push(subs);
+      if (g.keywords?.length > 0) row.push(subs, g.keywords);
+      else if (subs.length > 0) row.push(subs);
       gOut.push(row);
     }
 
@@ -493,17 +583,21 @@
           const sr = row[5][j];
           if (!Array.isArray(sr) || typeof sr[0] !== "string" || typeof sr[1] !== "string") continue;
           ids.push(sr[0]);
-          subgroups.push({ id: sr[0], name: sr[1], order: Number.isFinite(sr[2]) ? sr[2] : j, updatedAt: t0 + (Number(sr[3]) || 0) });
+          const subObj = { id: sr[0], name: sr[1], order: Number.isFinite(sr[2]) ? sr[2] : j, updatedAt: t0 + (Number(sr[3]) || 0) };
+          if (Array.isArray(sr[4]) && sr[4].length > 0) subObj.keywords = sr[4];
+          subgroups.push(subObj);
         }
       }
-      groups.push({
+      const groupObj = {
         id: row[0],
         name: row[1],
         order: Number.isFinite(row[2]) ? row[2] : i,
         collapsed: Boolean(row[3]),
         updatedAt: t0 + (Number(row[4]) || 0),
         subgroups,
-      });
+      };
+      if (Array.isArray(row[6]) && row[6].length > 0) groupObj.keywords = row[6];
+      groups.push(groupObj);
     }
 
     const channels = {};
@@ -900,6 +994,131 @@
     return `${firstShort} +${labels.length - 1}`;
   };
 
+  // Topic keyword helpers and matcher for Home/feed same-topic expansion.
+  const getTargetKeywords = (state, targetId) => {
+    const found = findTarget(state, targetId);
+    if (!found) return [];
+    const list = found.kind === "subgroup" ? found.subgroup.keywords : found.group.keywords;
+    return Array.isArray(list) ? [...list] : [];
+  };
+
+  const compileTopicTerm = (raw) => {
+    const term = String(raw || "").trim();
+    if (!term) return null;
+    const reMatch = /^\/(.+)\/([a-z]*)$/.exec(term);
+    if (reMatch) {
+      try {
+        const re = new RegExp(reMatch[1], reMatch[2].replace(/[gy]/g, ""));
+        return (text) => re.test(text);
+      } catch {
+        return null;
+      }
+    }
+    const lower = term.toLowerCase();
+    // Short common English stopwords (e.g. "it", "is", "in") require ALL-CAPS match as plain
+    // terms so "IT" matches "IT Engineer" / "日本IT業界" without matching "How it works".
+    if (SHORT_EN_STOPWORDS.has(lower)) {
+      const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(term.toUpperCase())}(?![A-Za-z0-9'])`);
+      return (text) => re.test(text);
+    }
+    if (ASCII_ALNUM_RE.test(term) && term.length <= 4) {
+      const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(term)}(?![A-Za-z0-9])`, "i");
+      return (text) => re.test(text);
+    }
+    return (text) => text.toLowerCase().includes(lower);
+  };
+
+  const buildTopicMatcher = (state, targetId) => {
+    const found = findTarget(state, targetId);
+    if (!found) return { customKeywords: [], autoTerms: [], matches: () => false };
+
+    const scopedNodes = found.kind === "subgroup" ? [found.subgroup] : [found.group, ...found.group.subgroups];
+
+    const customKeywords = [];
+    const seenCustom = new Set();
+    const seenAutoKeys = new Set();
+    for (const node of scopedNodes) {
+      for (const kw of node.keywords || []) {
+        const trimmed = String(kw || "").trim();
+        if (!trimmed || seenCustom.has(trimmed)) continue;
+        seenCustom.add(trimmed);
+        customKeywords.push(trimmed);
+        if (!/^\/(.+)\/([a-z]*)$/.test(trimmed)) seenAutoKeys.add(trimmed.toLowerCase());
+      }
+    }
+
+    const autoTerms = [];
+    const addAuto = (raw) => {
+      const trimmed = String(raw || "").trim();
+      if (!trimmed) return false;
+      const lower = trimmed.toLowerCase();
+      const canonical = SHORT_EN_STOPWORDS.has(lower) ? trimmed.toUpperCase() : trimmed;
+      const key = canonical.toLowerCase();
+      if (seenAutoKeys.has(key)) return false;
+      seenAutoKeys.add(key);
+      autoTerms.push(canonical);
+      return true;
+    };
+
+    for (const node of scopedNodes) {
+      const name = node.name || "";
+      for (const rule of TOPIC_DOMAIN_RULES) {
+        if (rule.re.test(name)) {
+          for (const expanded of rule.terms) addAuto(expanded);
+        }
+      }
+      // Strip compound "jp-live" before splitting tokens so bare "live" does not leak as a generic term.
+      const cleanedName = name.replace(/(?<![A-Za-z0-9])jp[-_\s]?live(?![A-Za-z0-9])/gi, " ");
+      const tokens = cleanedName.match(TOPIC_TOKEN_RE) || [];
+      for (const tok of tokens) {
+        if (/^\d+$/.test(tok) || tok.length < 2) continue;
+        const low = tok.toLowerCase();
+        if (SHORT_EN_STOPWORDS.has(low)) {
+          if (low === "it" || (tok === tok.toUpperCase() && /[A-Z]/.test(tok))) {
+            addAuto(tok.toUpperCase());
+          }
+          continue;
+        }
+        if (GROUP_NAME_STOPWORDS.has(low)) continue;
+        addAuto(tok);
+      }
+    }
+
+    let auxAdded = 0;
+    for (const ch of getGroupChannels(state, targetId)) {
+      if (auxAdded >= MAX_CHANNEL_AUX_TERMS) break;
+      if (!ch.name || RAW_UC_ID_RE.test(ch.name)) continue;
+      const tokens = ch.name.match(TOPIC_TOKEN_RE) || [];
+      for (const tok of tokens) {
+        if (auxAdded >= MAX_CHANNEL_AUX_TERMS) break;
+        if (/^\d+$/.test(tok) || tok.length < 3) continue;
+        const low = tok.toLowerCase();
+        if (CHANNEL_NOISE_WORDS.has(low) || SHORT_EN_STOPWORDS.has(low)) continue;
+        if (addAuto(tok)) auxAdded++;
+      }
+    }
+
+    const compiled = [];
+    for (const kw of customKeywords) {
+      const fn = compileTopicTerm(kw);
+      if (fn) compiled.push(fn);
+    }
+    for (const term of autoTerms) {
+      const fn = compileTopicTerm(term);
+      if (fn) compiled.push(fn);
+    }
+
+    const matches = (text) => {
+      if (typeof text !== "string" || !text || compiled.length === 0) return false;
+      for (let i = 0; i < compiled.length; i++) {
+        if (compiled[i](text)) return true;
+      }
+      return false;
+    };
+
+    return { customKeywords, autoTerms, matches };
+  };
+
   // CRUD mutations.
   const createGroup = (name) => {
     const trimmed = String(name || "").trim();
@@ -1030,6 +1249,48 @@
       const g = draft.groups.find((x) => x.id === groupId);
       if (g) reorderList(g.subgroups, subgroupId, delta, ts);
     });
+
+  const setTargetKeywords = (targetId, keywords) =>
+    mutate((draft, ts) => {
+      const found = findTarget(draft, targetId);
+      if (!found) return;
+      const obj = found.kind === "subgroup" ? found.subgroup : found.group;
+      const next = normalizeKeywords(keywords);
+      if (next.length > 0) obj.keywords = next;
+      else delete obj.keywords;
+      obj.updatedAt = ts;
+    });
+
+  const addTargetKeyword = (targetId, keyword) => {
+    const trimmed = String(keyword || "").trim();
+    if (!trimmed) return Promise.resolve(cachedState);
+    return mutate((draft, ts) => {
+      const found = findTarget(draft, targetId);
+      if (!found) return;
+      const obj = found.kind === "subgroup" ? found.subgroup : found.group;
+      const prev = obj.keywords || [];
+      const next = normalizeKeywords([...prev, trimmed]);
+      if (next.length === prev.length && next.every((v, i) => v === prev[i])) return;
+      obj.keywords = next;
+      obj.updatedAt = ts;
+    });
+  };
+
+  const removeTargetKeyword = (targetId, keyword) => {
+    const trimmed = String(keyword || "").trim();
+    if (!trimmed) return Promise.resolve(cachedState);
+    return mutate((draft, ts) => {
+      const found = findTarget(draft, targetId);
+      if (!found) return;
+      const obj = found.kind === "subgroup" ? found.subgroup : found.group;
+      const prev = obj.keywords || [];
+      const next = prev.filter((k) => k !== trimmed);
+      if (next.length === prev.length) return;
+      if (next.length > 0) obj.keywords = next;
+      else delete obj.keywords;
+      obj.updatedAt = ts;
+    });
+  };
 
   const setChannelMembership = (channelInfo, targetId, assigned) =>
     mutate((draft, ts) => {
@@ -1388,6 +1649,11 @@
         for (const gk of Object.keys(g)) {
           if (!ALLOWED_GROUP_KEYS.has(gk)) throw new Error(`分组包含未识别的字段：${gk}`);
         }
+        if ("keywords" in g) {
+          if (!Array.isArray(g.keywords) || !g.keywords.every((k) => typeof k === "string")) {
+            throw new Error("分组 keywords 必须为字符串数组");
+          }
+        }
         if ("subgroups" in g) {
           if (!Array.isArray(g.subgroups)) throw new Error("subgroups 必须为数组");
           for (const s of g.subgroups) {
@@ -1396,6 +1662,11 @@
             }
             for (const sk of Object.keys(s)) {
               if (!ALLOWED_SUBGROUP_KEYS.has(sk)) throw new Error(`子分组包含未识别的字段：${sk}`);
+            }
+            if ("keywords" in s) {
+              if (!Array.isArray(s.keywords) || !s.keywords.every((k) => typeof k === "string")) {
+                throw new Error("子分组 keywords 必须为字符串数组");
+              }
             }
           }
         }
@@ -1699,6 +1970,8 @@
     getFilterKeys,
     getHandlelessTitleMap,
     getChannelLabel,
+    getTargetKeywords,
+    buildTopicMatcher,
     createGroup,
     renameGroup,
     deleteGroup,
@@ -1708,6 +1981,9 @@
     renameSubgroup,
     deleteSubgroup,
     moveSubgroup,
+    setTargetKeywords,
+    addTargetKeyword,
+    removeTargetKeyword,
     setChannelMembership,
     removeChannelFromScope,
     learnChannelHandles,
