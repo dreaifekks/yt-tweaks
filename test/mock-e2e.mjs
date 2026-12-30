@@ -551,7 +551,9 @@ const handleInnerTube = (pathname, req, body) => {
     }
 
     const q = String(body?.query || "default");
-    const slug = createHash("md5").update(q).digest("hex").slice(0, 6);
+    // Direction search runs a "popular" (sp=CAM=) and a "fresh" (sp=EgIIBA==) stream per query.
+    const kind = body?.params === "CAM=" ? "pop" : body?.params === "EgIIBA==" ? "fresh" : "rel";
+    const slug = `${kind}${createHash("md5").update(q).digest("hex").slice(0, 6)}`;
     const items = [
       // Intentional duplicate of FEsubscriptions video to verify deduplication keeps member badge.
       makeVideoRendererItem({ videoId: "sub_gal_1", title: "Gal Sub 2026 Review Ep 1 (Search Dup)", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "18:45" }),
@@ -568,9 +570,10 @@ const handleInnerTube = (pathname, req, body) => {
           videoId: `sr_${slug}_1_${i}`,
           title: `Explore [${q}] Result #${i}`,
           channelName: `Discovery ${slug} #${i}`,
-          channelId: `UCDISC${slug}${String(i).padStart(12, "0")}`,
+          channelId: `UCDISC${slug}${String(i).padStart(12 - (slug.length - 6), "0")}`,
           handle: `/@disc_${slug}_${i}`,
           duration: `${10 + (i % 9)}:15`,
+          views: kind === "fresh" ? `${(i * 37) % 500 + 1}次观看` : `${60 - i}万次观看`,
         }),
       );
     }
@@ -2071,6 +2074,31 @@ const validSapisidHash =
 const subsReqCountAfterGal = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/browse" && r.body?.browseId === "FEsubscriptions").length;
 const galSearchQueries = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search" && r.body?.query).map((r) => r.body.query);
 
+const dualStreamCheck = await page.evaluate(() => {
+  const cards = [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")];
+  const freshViews = cards
+    .filter((c) => c.dataset.videoId.startsWith("sr_fresh"))
+    .map((c) => {
+      const m = /([\d.]+)(万?)次观看/.exec(c.querySelector(".ytt-card-stats")?.textContent || "");
+      return m ? Number(m[1]) * (m[2] ? 1e4 : 1) : -1;
+    });
+  return { popCount: cards.filter((c) => c.dataset.videoId.startsWith("sr_pop")).length, freshCount: freshViews.length, freshViews };
+});
+const galSearchParams = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search" && r.body?.query).map((r) => `${r.body.query}::${r.body.params || ""}`);
+const galQueryList = [...new Set(galSearchQueries)];
+const fv = dualStreamCheck.freshViews;
+check(
+  "Home direction runs popular (CAM=) + fresh (EgIIBA==) search per query, mixes both ~1:1, and alternates high/low views within fresh",
+  galQueryList.length >= 1 &&
+    galQueryList.every((q) => galSearchParams.includes(`${q}::CAM=`) && galSearchParams.includes(`${q}::EgIIBA==`)) &&
+    galSearchParams.length === galQueryList.length * 2 &&
+    dualStreamCheck.popCount >= 6 &&
+    dualStreamCheck.freshCount >= 6 &&
+    Math.abs(dualStreamCheck.popCount - dualStreamCheck.freshCount) <= 2 &&
+    fv.length >= 4 && fv[0] > fv[1] && fv[1] < fv[2] && fv[2] > fv[3],
+  { galSearchParams, ...dualStreamCheck },
+);
+
 check(
   "clicking gal direction chip sends valid SAPISIDHASH InnerTube requests, filters Shorts/lists/blockWords, deduplicates & interleaves >=20 cards with member badges, dims native 全部, and obeys --ytt-cols",
   validSapisidHash &&
@@ -2118,6 +2146,10 @@ check(
 
 // Regression #5 (Direction stage): YouTube SPA replacing ytd-rich-grid-renderer re-parents #ytt-direction-stage cleanly
 // and hides the rebuilt native #contents with display:none!
+// Settle any sentinel-triggered pagination (scroll is still at the bottom) before counting.
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.waitForFunction(() => !document.querySelector("#ytt-direction-stage .ytt-stage-footer")?.textContent?.includes("正在加载"));
+await page.waitForTimeout(300);
 const galCountBeforeRebuild = await page.locator("#ytt-direction-stage .ytt-video-card").count();
 await page.evaluate(() => {
   const browse = document.querySelector('ytd-browse[page-subtype="home"]');

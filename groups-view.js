@@ -11,8 +11,20 @@
   const DIR_INITIAL_MIN = 20;
   const DIR_INITIAL_MAX = 24;
   const DIR_PAGE_SIZE = 18;
-  // YouTube search filter "Upload date: This month" (sp=EgIIBA==); default relevance skews to years-old hits.
-  const DIR_SEARCH_PARAMS = "EgIIBA==";
+  // Each direction query runs two parallel /search streams (verified live 2026-12-30):
+  // "popular" = sort by view count (sp=CAM=), "fresh" = upload date this month (sp=EgIIBA==).
+  const DIR_SEARCH_STREAMS = [
+    { kind: "popular", params: "CAM=" },
+    { kind: "fresh", params: "EgIIBA==" },
+  ];
+
+  // "8.1万次观看" / "1.2K views" / "100,279 views" / "10万 回視聴" -> number; unknown -> 0.
+  const parseViewCount = (text) => {
+    const m = /(\d+(?:\.\d+)?)(万|萬|億|亿|[KkMmBb])?/.exec(String(text || "").replace(/[,，\s]/g, ""));
+    if (!m) return 0;
+    const mult = { 万: 1e4, 萬: 1e4, 億: 1e8, 亿: 1e8, k: 1e3, m: 1e6, b: 1e9 }[(m[2] || "").toLowerCase()] || 1;
+    return Number(m[1]) * mult;
+  };
   const WS_PAGE_SIZE = 20;
   const MAX_AUTO_TAGS = 20;
   const RPC_TIMEOUT_MS = 20_000;
@@ -322,24 +334,46 @@
     openDirectionStage(reloadId);
   };
 
+  const queuedDirectionCount = (s) => s.memberQueue.length + s.popularQueue.length + s.freshQueue.length;
+
+  // Alternate the highest- and lowest-viewed fresh videos (with a little jitter among the top/bottom 2)
+  // so recent uploads read like a recommendation feed instead of a wall of near-zero-view clips.
+  const takeFreshVideo = (session) => {
+    const q = session.freshQueue;
+    if (q.length <= 1) return q.shift();
+    q.sort((a, b) => b.viewCount - a.viewCount);
+    session.freshPickHigh = !session.freshPickHigh;
+    const offset = Math.floor(Math.random() * 2);
+    return q.splice(session.freshPickHigh ? offset : q.length - 1 - offset, 1)[0];
+  };
+
+  // Member first, then roughly 1 member per 3 cards; explore slots alternate popular/fresh 1:1.
+  const takeExploreVideo = (session) => {
+    const wantFresh = session.nextExploreFresh;
+    session.nextExploreFresh = !wantFresh;
+    if (wantFresh ? session.freshQueue.length > 0 : session.popularQueue.length === 0) return takeFreshVideo(session);
+    return session.popularQueue.shift();
+  };
+
   const mixDirectionBatch = (session, targetCount) => {
     const batch = [];
     let exploreStreak = 0;
-    while (batch.length < targetCount && (session.memberQueue.length > 0 || session.exploreQueue.length > 0)) {
-      if (session.memberQueue.length > 0 && (exploreStreak >= 2 || session.exploreQueue.length === 0 || batch.length === 0)) {
+    while (batch.length < targetCount && queuedDirectionCount(session) > 0) {
+      const hasExplore = session.popularQueue.length + session.freshQueue.length > 0;
+      if (session.memberQueue.length > 0 && (exploreStreak >= 2 || !hasExplore || batch.length === 0)) {
         batch.push(session.memberQueue.shift());
         exploreStreak = 0;
-      } else if (session.exploreQueue.length > 0) {
-        batch.push(session.exploreQueue.shift());
-        exploreStreak++;
       } else {
-        batch.push(session.memberQueue.shift());
+        batch.push(takeExploreVideo(session));
+        exploreStreak++;
       }
     }
     return batch;
   };
 
-  const ingestDirectionVideos = (session, videos, groupId, fromSubs) => {
+  // source: "subs" | "popular" | "fresh"
+  const ingestDirectionVideos = (session, videos, groupId, source) => {
+    const fromSubs = source === "subs";
     const allowedKeys = YTTGroups.getFilterKeys(state, groupId);
     const handlelessMap = YTTGroups.getHandlelessTitleMap(state, groupId);
     const learnedPairs = [];
@@ -349,9 +383,10 @@
       const m = matchMemberChannel(raw, allowedKeys, handlelessMap, learnedPairs, { allowTitleFallback: fromSubs });
       if (fromSubs && !m.matched) continue;
       session.seenIds.add(raw.videoId);
-      const item = { ...raw, isMember: m.matched };
+      const item = { ...raw, isMember: m.matched, viewCount: parseViewCount(raw.viewsText) };
       if (m.matched) session.memberQueue.push(item);
-      else session.exploreQueue.push(item);
+      else if (source === "fresh") session.freshQueue.push(item);
+      else session.popularQueue.push(item);
     }
     if (learnedPairs.length > 0) YTTGroups.learnChannelHandles(learnedPairs);
   };
@@ -363,7 +398,7 @@
       session.subsContinuation = "";
       tasks.push(
         innertube("fetchMoreSubscriptions", { continuation: cont })
-          .then((res) => { session.subsContinuation = res.continuation || ""; ingestDirectionVideos(session, res.videos, groupId, true); })
+          .then((res) => { session.subsContinuation = res.continuation || ""; ingestDirectionVideos(session, res.videos, groupId, "subs"); })
           .catch(() => {}),
       );
     }
@@ -373,7 +408,7 @@
       stream.continuation = "";
       tasks.push(
         innertube("searchVideos", { query: stream.query, continuation: cont })
-          .then((res) => { stream.continuation = res.continuation || ""; ingestDirectionVideos(session, res.videos, groupId, false); })
+          .then((res) => { stream.continuation = res.continuation || ""; ingestDirectionVideos(session, res.videos, groupId, stream.kind); })
           .catch(() => {}),
       );
     }
@@ -383,7 +418,7 @@
   };
 
   const hasMoreDirectionData = (s) =>
-    s.memberQueue.length > 0 || s.exploreQueue.length > 0 || Boolean(s.subsContinuation) || s.searchStreams.some((x) => Boolean(x.continuation));
+    queuedDirectionCount(s) > 0 || Boolean(s.subsContinuation) || s.searchStreams.some((x) => Boolean(x.continuation));
 
   const ensureDirectionStageMounted = (homeBrowse) => {
     const richGrid = homeBrowse.querySelector("ytd-rich-grid-renderer");
@@ -412,7 +447,7 @@
     const footer = directionStageEl.querySelector(".ytt-stage-footer");
     if (footer) footer.textContent = "正在加载更多视频…";
     try {
-      for (let guard = 0; guard < 2 && session.memberQueue.length + session.exploreQueue.length < DIR_PAGE_SIZE; guard++) {
+      for (let guard = 0; guard < 2 && queuedDirectionCount(session) < DIR_PAGE_SIZE; guard++) {
         if (!(await fetchNextDirectionStreams(session, groupId))) break;
       }
       if (reqSeq !== directionReqSeq || activeDirectionGroupId !== groupId || !directionStageEl) return;
@@ -472,29 +507,33 @@
       configSig: buildGroupConfigSig(groupId),
       seenIds: new Set(),
       memberQueue: [],
-      exploreQueue: [],
+      popularQueue: [],
+      freshQueue: [],
+      nextExploreFresh: false,
+      freshPickHigh: false,
       rendered: [],
       subsContinuation: "",
-      searchStreams: queries.map((query) => ({ query, continuation: "" })),
+      searchStreams: queries.flatMap((query) => DIR_SEARCH_STREAMS.map(({ kind, params }) => ({ query, kind, params, continuation: "" }))),
       loadingMore: false,
     };
 
     try {
       const [subsRes, ...searchResList] = await Promise.all([
         innertube("getSubscriptionsFeed", { pages: 2 }).catch(() => ({ videos: [], continuation: "" })),
-        ...queries.map((query) => innertube("searchVideos", { query, params: DIR_SEARCH_PARAMS }).catch(() => ({ videos: [], continuation: "", query }))),
+        ...session.searchStreams.map(({ query, params }) => innertube("searchVideos", { query, params }).catch(() => ({ videos: [], continuation: "", query }))),
       ]);
       if (reqSeq !== directionReqSeq || activeDirectionGroupId !== groupId) return;
 
       session.subsContinuation = subsRes?.continuation || "";
-      ingestDirectionVideos(session, subsRes?.videos || [], groupId, true);
+      ingestDirectionVideos(session, subsRes?.videos || [], groupId, "subs");
       searchResList.forEach((res, idx) => {
-        if (session.searchStreams[idx]) session.searchStreams[idx].continuation = res?.continuation || "";
-        ingestDirectionVideos(session, res?.videos || [], groupId, false);
+        const stream = session.searchStreams[idx];
+        stream.continuation = res?.continuation || "";
+        ingestDirectionVideos(session, res?.videos || [], groupId, stream.kind);
       });
 
       // Gather >= 20 clean videos before the single replaceChildren render.
-      for (let round = 0; round < 2 && session.memberQueue.length + session.exploreQueue.length < DIR_INITIAL_MIN; round++) {
+      for (let round = 0; round < 2 && queuedDirectionCount(session) < DIR_INITIAL_MIN; round++) {
         if (!(await fetchNextDirectionStreams(session, groupId)) || reqSeq !== directionReqSeq || activeDirectionGroupId !== groupId) break;
       }
       if (reqSeq !== directionReqSeq || activeDirectionGroupId !== groupId || !directionStageEl) return;
