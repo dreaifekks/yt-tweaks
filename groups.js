@@ -384,6 +384,13 @@
   // ---- Left sidebar two-level group tree (#ytt-guide-groups) ----------------------------
 
   const getActiveWorkspaceId = () => globalThis.YTTGroupsView?.getActiveWorkspaceId?.() || "";
+  // Clicking the group that is already open leaves its workspace and goes back to Home.
+  const toggleWorkspace = (id) => {
+    const view = globalThis.YTTGroupsView;
+    if (!view) return;
+    if (getActiveWorkspaceId() === id) view.closeWorkspace();
+    else view.openWorkspace(id);
+  };
 
   const sidebarSignature = () =>
     JSON.stringify({
@@ -424,14 +431,18 @@
     const sections = document.querySelector("ytd-guide-renderer #sections");
     if (!sections) return;
 
-    let root = sections.querySelector(":scope > #ytt-guide-groups");
+    let root = sections.querySelector("#ytt-guide-groups");
     if (!root) {
       root = el("div", { id: "ytt-guide-groups", className: "ytt-guide-section" });
-      const guideSections = [...sections.children].filter((node) => node.matches("ytd-guide-section-renderer"));
-      const anchor = guideSections.find((sec, idx) => idx > 0 && sec.querySelector('a[href="/feed/subscriptions"], a[href="/feed/channels"]')) || guideSections[1] || null;
-      if (anchor) sections.insertBefore(root, anchor);
-      else sections.append(root);
       force = true;
+    }
+    // Sit right below the 首页 entry; re-placed whenever YouTube re-renders the guide.
+    const homeLink = [...sections.querySelectorAll('a[href="/"]')].find((a) => !root.contains(a));
+    const homeEntry = homeLink ? homeLink.closest("ytd-guide-entry-renderer") || homeLink : null;
+    if (homeEntry) {
+      if (root.previousElementSibling !== homeEntry) homeEntry.after(root);
+    } else if (root.parentElement !== sections) {
+      sections.prepend(root);
     }
 
     if (!force && root.querySelector('input[type="text"]:focus')?.value) return;
@@ -536,7 +547,7 @@
               })
             : el(
                 "button",
-                { type: "button", className: "ytt-guide-main", onClick: () => globalThis.YTTGroupsView?.openWorkspace(g.id) },
+                { type: "button", className: "ytt-guide-main", onClick: () => toggleWorkspace(g.id) },
                 el("span", { className: "ytt-guide-name", textContent: g.name }),
                 el("span", { className: "ytt-guide-count", textContent: String(count) }),
               ),
@@ -591,7 +602,7 @@
                     })
                   : el(
                       "button",
-                      { type: "button", className: "ytt-guide-main", onClick: () => globalThis.YTTGroupsView?.openWorkspace(s.id) },
+                      { type: "button", className: "ytt-guide-main", onClick: () => toggleWorkspace(s.id) },
                       el("span", { className: "ytt-guide-name", textContent: s.name }),
                       el("span", { className: "ytt-guide-count", textContent: String(sCount) }),
                     ),

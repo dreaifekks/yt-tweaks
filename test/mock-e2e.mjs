@@ -902,11 +902,8 @@ await page.keyboard.press("Escape");
 // ---- sidebar tree CRUD, collapse, reorder, rename, delete & navigation -----------------
 await page.goto("https://www.youtube.com/watch?v=v1");
 await page.waitForSelector("#ytt-guide-groups");
-const sidebarPlacement = await page.evaluate(() => {
-  const sections = [...document.querySelectorAll("ytd-guide-renderer #sections > *")];
-  return sections.findIndex((el) => el.id === "ytt-guide-groups") === 1;
-});
-check("sidebar #ytt-guide-groups inserts right before the subscriptions section", sidebarPlacement);
+const sidebarPlacement = await page.evaluate(() => document.querySelector("#ytt-guide-groups")?.previousElementSibling?.getAttribute("href") === "/");
+check("sidebar #ytt-guide-groups sits right below the 首页 entry", sidebarPlacement);
 
 const countsBefore = await page.evaluate(() =>
   [...document.querySelectorAll("#ytt-guide-groups .ytt-guide-item")].map((el) => ({
@@ -2429,6 +2426,13 @@ await page.waitForFunction(() => location.hash === "#ytt-group=g_it" && document
 await page.locator('ytd-masthead a#logo').click();
 await page.waitForFunction(() => !location.hash && !document.getElementById("ytt-group-workspace"));
 check("browser Back/Forward popstate and top logo click navigate cleanly in and out of #ytt-group-workspace", true);
+
+// Clicking the already-open group in the sidebar again leaves its workspace.
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id="g_it"] .ytt-guide-main').click();
+await page.waitForFunction(() => location.hash === "#ytt-group=g_it" && document.getElementById("ytt-group-workspace"));
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id="g_it"] .ytt-guide-main').click();
+await page.waitForFunction(() => !location.hash && !document.getElementById("ytt-group-workspace") && document.querySelector('ytd-browse[page-subtype="home"] #contents')?.hidden === false);
+check("clicking the open sidebar group again closes #ytt-group-workspace and restores native Home", true);
 
 // Deleting the currently active Home direction group exits #ytt-direction-stage and restores native Home immediately.
 await page.locator('.ytt-native-chip[data-ytt-group-id="g_skill"]').click();
