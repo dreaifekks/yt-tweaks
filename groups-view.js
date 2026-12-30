@@ -11,6 +11,8 @@
   const DIR_INITIAL_MIN = 20;
   const DIR_INITIAL_MAX = 24;
   const DIR_PAGE_SIZE = 18;
+  // YouTube search filter "Upload date: This month" (sp=EgIIBA==); default relevance skews to years-old hits.
+  const DIR_SEARCH_PARAMS = "EgIIBA==";
   const WS_PAGE_SIZE = 20;
   const MAX_AUTO_TAGS = 20;
   const RPC_TIMEOUT_MS = 20_000;
@@ -479,8 +481,8 @@
 
     try {
       const [subsRes, ...searchResList] = await Promise.all([
-        innertube("getSubscriptionsFeed", { pages: 1 }).catch(() => ({ videos: [], continuation: "" })),
-        ...queries.map((query) => innertube("searchVideos", { query }).catch(() => ({ videos: [], continuation: "", query }))),
+        innertube("getSubscriptionsFeed", { pages: 2 }).catch(() => ({ videos: [], continuation: "" })),
+        ...queries.map((query) => innertube("searchVideos", { query, params: DIR_SEARCH_PARAMS }).catch(() => ({ videos: [], continuation: "", query }))),
       ]);
       if (reqSeq !== directionReqSeq || activeDirectionGroupId !== groupId) return;
 
