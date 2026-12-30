@@ -7,7 +7,22 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const FILES = ["LICENSE", "defaults.js", "settings.js", "filter.js", "groups-store.js", "groups.js", "grid.js", "speed.js", "content.css", "popup.html", "popup.css", "popup.js"];
+const FILES = [
+  "LICENSE",
+  "defaults.js",
+  "settings.js",
+  "filter.js",
+  "groups-store.js",
+  "groups.js",
+  "groups-view.js",
+  "groups-innertube.js",
+  "grid.js",
+  "speed.js",
+  "content.css",
+  "popup.html",
+  "popup.css",
+  "popup.js",
+];
 
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 

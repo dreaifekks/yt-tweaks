@@ -31,7 +31,8 @@
         "settings.js",
         "filter.js",
         "groups-store.js",
-        "groups.js"
+        "groups.js",
+        "groups-view.js"
       ],
       "css": [
         "content.css"
@@ -44,7 +45,8 @@
       ],
       "js": [
         "grid.js",
-        "speed.js"
+        "speed.js",
+        "groups-innertube.js"
       ],
       "run_at": "document_start",
       "world": "MAIN"

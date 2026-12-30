@@ -21,8 +21,24 @@ execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyo
 
 const video = (n) => `<ytd-rich-item-renderer class="video" id="v${n}"><a href="/watch?v=v${n}">thumbnail</a><h3>Title ${n} of a Video</h3><a href="/@c${n}">Channel ${n}</a></ytd-rich-item-renderer>`;
 const lockup = (cls, href) => `<yt-lockup-view-model class="${cls}"><a href="${href}">${cls}</a></yt-lockup-view-model>`;
+const MOCK_SAPISID = "SYNTHETIC_SAPISID_TEST_12345";
+const MOCK_YTCFG_SCRIPT = `
+document.cookie = "SAPISID=${MOCK_SAPISID}; path=/";
+window.ytcfg = {
+  data_: {
+    INNERTUBE_API_KEY: "MOCK_KEY",
+    INNERTUBE_CLIENT_NAME: 1,
+    INNERTUBE_CLIENT_VERSION: "2.20261230.00.00",
+    SESSION_INDEX: 0,
+    VISITOR_DATA: "MOCK_VISITOR_DATA",
+    INNERTUBE_CONTEXT: { client: { clientName: "WEB", clientVersion: "2.20261230.00.00", hl: "zh-CN", gl: "US" } },
+  },
+  get(k) { return this.data_[k]; },
+};
+`;
+
 const PAGE = `<!doctype html><html><head><style>
-body{margin:0}
+body{margin:0;font-family:sans-serif}
 ytd-rich-grid-renderer{display:block}
 #contents{display:flex;flex-wrap:wrap}
 ytd-rich-item-renderer{display:block;height:40px;width:calc(100%/var(--ytd-rich-grid-items-per-row))}
@@ -31,9 +47,26 @@ yt-lockup-view-model,ytd-reel-shelf-renderer,ytd-compact-radio-renderer,ytd-hori
 #movie_player{position:relative;width:800px;height:450px;background:#222}
 .ytp-right-controls-left{display:flex;position:absolute;right:0;bottom:0;height:40px}
 .ytp-button{height:40px}
+ytd-feed-filter-chip-bar-renderer #chips{display:flex;align-items:center;overflow-x:auto;padding:0 16px}
+yt-chip-cloud-chip-renderer{display:inline-flex;margin:12px 12px 12px 0}
+.ytChipShapeButtonReset{border:0;background:transparent;padding:0;cursor:pointer}
+.ytChipShapeChip{height:32px;padding:0 12px;border-radius:8px;display:inline-flex;align-items:center;background:rgba(0,0,0,0.05);color:#0f0f0f;font-size:14px}
+.ytChipShapeChip.ytChipShapeActive{background:#0f0f0f;color:#fff}
 </style></head><body>
+<ytd-masthead><a id="logo" href="/">YouTube</a></ytd-masthead>
 <input id="search" />
-<ytd-browse page-subtype="home"><ytd-rich-grid-renderer><div id="contents">
+<ytd-browse page-subtype="home"><ytd-rich-grid-renderer>
+<div id="header">
+  <ytd-feed-filter-chip-bar-renderer>
+    <iron-selector id="chips" activate-event="" role="tablist" selected-attribute="selected">
+      <yt-chip-cloud-chip-renderer selected id="native-chip-all"><chip-shape><button class="ytChipShapeButtonReset" role="tab" aria-selected="true"><div class="ytChipShapeChip ytChipShapeActive"><div class="ytChipShapeText">全部</div></div></button></chip-shape></yt-chip-cloud-chip-renderer>
+      <yt-chip-cloud-chip-renderer id="native-chip-music"><chip-shape><button class="ytChipShapeButtonReset" role="tab" aria-selected="false"><div class="ytChipShapeChip"><div class="ytChipShapeText">音乐</div></div></button></chip-shape></yt-chip-cloud-chip-renderer>
+      <yt-chip-cloud-chip-renderer id="native-chip-gaming"><chip-shape><button class="ytChipShapeButtonReset" role="tab" aria-selected="false"><div class="ytChipShapeChip"><div class="ytChipShapeText">游戏</div></div></button></chip-shape></yt-chip-cloud-chip-renderer>
+      <yt-chip-cloud-chip-renderer id="native-chip-recent"><chip-shape><button class="ytChipShapeButtonReset" role="tab" aria-selected="false"><div class="ytChipShapeChip"><div class="ytChipShapeText">最近上传</div></div></button></chip-shape></yt-chip-cloud-chip-renderer>
+    </iron-selector>
+  </ytd-feed-filter-chip-bar-renderer>
+</div>
+<div id="contents">
 ${[1, 2, 3].map(video).join("")}
 <ytd-rich-item-renderer class="mix"><a href="/watch?v=m1&list=RDm1&start_radio=1">mix</a></ytd-rich-item-renderer>
 ${[4, 5].map(video).join("")}
@@ -55,9 +88,19 @@ ${lockup("video", "/watch?v=r3")}
 <div id="movie_player" class="html5-video-player"><video></video><div class="ytp-right-controls"><div class="ytp-right-controls-left"><button class="ytp-button ytp-settings-button">⚙</button></div></div></div>
 <ytd-guide-renderer><div id="sections">
 <ytd-guide-section-renderer class="primary-section"><a href="/">首页</a></ytd-guide-section-renderer>
-<ytd-guide-section-renderer class="subs-section"><a href="/feed/subscriptions">订阅内容</a><a href="/feed/channels">全部订阅</a></ytd-guide-section-renderer>
+<ytd-guide-section-renderer class="subs-section">
+  <a href="/feed/subscriptions">订阅内容</a>
+  <a href="/feed/channels">全部订阅</a>
+  <a href="/@gal_sub1"><span class="title">Gal Sub Studio</span></a>
+  <a href="/@dom_sub_extra"><span class="title">DOM Guide Sub</span></a>
+</ytd-guide-section-renderer>
 </div></ytd-guide-renderer>
 <script>
+${MOCK_YTCFG_SCRIPT}
+window.__nativeAllClicks = 0;
+window.__nativeMusicClicks = 0;
+document.getElementById("native-chip-all").addEventListener("click", () => { window.__nativeAllClicks++; });
+document.getElementById("native-chip-music").addEventListener("click", () => { window.__nativeMusicClicks++; });
 // The grid, as YouTube's works: a count of its own from the width, stored and laid out again
 // only when it differs from the one it has. It says whether the count changed.
 class Grid {
@@ -87,9 +130,14 @@ player.addEventListener("wheel", (e) => e.stopPropagation(), true);
 dispatchEvent(new Event("yt-navigate-finish"));
 </script></body></html>`;
 
-const GUIDE_HTML = `<ytd-guide-renderer><div id="sections">
+const GUIDE_HTML = `<ytd-masthead><a id="logo" href="/">YouTube</a></ytd-masthead><ytd-guide-renderer><div id="sections">
 <ytd-guide-section-renderer class="primary-section"><a href="/">首页</a></ytd-guide-section-renderer>
-<ytd-guide-section-renderer class="subs-section"><a href="/feed/subscriptions">订阅内容</a><a href="/feed/channels">全部订阅</a></ytd-guide-section-renderer>
+<ytd-guide-section-renderer class="subs-section">
+  <a href="/feed/subscriptions">订阅内容</a>
+  <a href="/feed/channels">全部订阅</a>
+  <a href="/@gal_sub1"><span class="title">Gal Sub Studio</span></a>
+  <a href="/@dom_sub_extra"><span class="title">DOM Guide Sub</span></a>
+</ytd-guide-section-renderer>
 </div></ytd-guide-renderer>`;
 
 const WATCH_PAGE = `<!doctype html><html><head><style>
@@ -203,9 +251,363 @@ ${GUIDE_HTML}
 </div></ytd-rich-grid-renderer></ytd-browse>
 <script>dispatchEvent(new Event("yt-navigate-finish"));</script></ytd-app></body></html>`;
 
+// ---- Mock InnerTube 2026 payload builders (lockupViewModel + videoRenderer) -----------
+const innertubeLog = [];
+
+const makeLockupItem = ({ videoId, title, channelName, channelId, handle, duration = "12:30", views = "2.4万次观看", published = "1天前", contentType = "LOCKUP_CONTENT_TYPE_VIDEO", badgeStyle = "", urlPrefix = "/watch?v=", withAvatar = true, playlistId = "" }) => {
+  const tapUrl = urlPrefix === "/shorts/" ? `/shorts/${videoId}` : playlistId ? `/watch?v=${videoId}&list=${playlistId}` : `/watch?v=${videoId}`;
+  const onTapCmd =
+    urlPrefix === "/shorts/"
+      ? { commandMetadata: { webCommandMetadata: { url: tapUrl } }, reelWatchEndpoint: { videoId } }
+      : { commandMetadata: { webCommandMetadata: { url: tapUrl } }, watchEndpoint: playlistId ? { videoId, playlistId } : { videoId } };
+  const metadataRows = withAvatar
+    ? [
+        { metadataParts: [{ text: { content: channelName } }] },
+        { metadataParts: [{ text: { content: views } }, { text: { content: published } }] },
+      ]
+    : [{ metadataParts: [{ text: { content: views } }, { text: { content: published } }] }];
+  const lockupMeta = {
+    title: { content: title },
+    metadata: { contentMetadataViewModel: { metadataRows } },
+  };
+  if (withAvatar) {
+    lockupMeta.image = {
+      decoratedAvatarViewModel: {
+        avatar: { avatarViewModel: { image: { sources: [{ url: `https://example.com/${videoId}-av.jpg` }] } } },
+        rendererContext: {
+          commandContext: {
+            onTap: {
+              innertubeCommand: {
+                commandMetadata: { webCommandMetadata: { url: handle || `/channel/${channelId}` } },
+                browseEndpoint: { browseId: channelId || "", canonicalBaseUrl: handle || "" },
+              },
+            },
+          },
+        },
+      },
+    };
+  }
+  return {
+    richItemRenderer: {
+      content: {
+        lockupViewModel: {
+          contentType,
+          contentId: videoId,
+          rendererContext: { commandContext: { onTap: { innertubeCommand: onTapCmd } } },
+          contentImage: {
+            thumbnailViewModel: {
+              image: { sources: [{ url: `https://example.com/${videoId}-thumb.jpg` }] },
+              overlays: [
+                {
+                  thumbnailBottomOverlayViewModel: {
+                    badges: [{ thumbnailBadgeViewModel: { text: duration, badgeStyle: badgeStyle || "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT" } }],
+                  },
+                },
+              ],
+            },
+          },
+          metadata: { lockupMetadataViewModel: lockupMeta },
+        },
+      },
+    },
+  };
+};
+
+const makeVideoRendererItem = ({ videoId, title, channelName, channelId, handle, duration = "15:20", views = "8.1万次观看", published = "3天前", urlPrefix = "/watch?v=", playlistId = "" }) => {
+  const navUrl = urlPrefix === "/shorts/" ? `/shorts/${videoId}` : playlistId ? `/watch?v=${videoId}&list=${playlistId}` : `/watch?v=${videoId}`;
+  return {
+    videoRenderer: {
+      videoId,
+      title: { runs: [{ text: title }] },
+      thumbnail: { thumbnails: [{ url: `https://example.com/${videoId}-vr.jpg` }] },
+      lengthText: { simpleText: duration },
+      shortViewCountText: { simpleText: views },
+      publishedTimeText: { simpleText: published },
+      navigationEndpoint:
+        urlPrefix === "/shorts/"
+          ? { commandMetadata: { webCommandMetadata: { url: navUrl } }, reelWatchEndpoint: { videoId } }
+          : { commandMetadata: { webCommandMetadata: { url: navUrl } }, watchEndpoint: playlistId ? { videoId, playlistId } : { videoId } },
+      ownerText: {
+        runs: [
+          {
+            text: channelName,
+            navigationEndpoint: {
+              commandMetadata: { webCommandMetadata: { url: handle || `/channel/${channelId}` } },
+              browseEndpoint: { browseId: channelId || "", canonicalBaseUrl: handle || "" },
+            },
+          },
+        ],
+      },
+      channelThumbnailSupportedRenderers: {
+        channelThumbnailWithLinkRenderer: {
+          thumbnail: { thumbnails: [{ url: `https://example.com/${videoId}-ch.jpg` }] },
+        },
+      },
+    },
+  };
+};
+
+const makeContItem = (token) => ({
+  continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token } } },
+});
+
+const SUBS_PAGE_1_ITEMS = [
+  makeLockupItem({ videoId: "sub_gal_1", title: "Gal Sub 2026 Review Ep 1", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "18:45" }),
+  makeLockupItem({ videoId: "sub_gal_2", title: "Gal Sub Visual Novel Deep Dive", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "24:10" }),
+  makeLockupItem({ videoId: "sub_gal_3", title: "VN Music OST Commentary", channelName: "Gal Sub Two", channelId: "UCGALSUB00000000000002", handle: "/@gal_sub2", duration: "14:05" }),
+  // Noise inside FEsubscriptions that MUST be filtered out (Short <60s & Playlist).
+  makeLockupItem({ videoId: "sub_gal_short", title: "Gal Short Clip", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "0:42", badgeStyle: "THUMBNAIL_OVERLAY_BADGE_STYLE_SHORTS", urlPrefix: "/shorts/" }),
+  makeLockupItem({ videoId: "sub_gal_list", title: "Gal Mix Playlist", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", contentType: "LOCKUP_CONTENT_TYPE_PLAYLIST", playlistId: "PLGAL99" }),
+  // IT member & batch channels.
+  makeLockupItem({ videoId: "sub_it_1", title: "Rust Async Runtime Architecture", channelName: "KernelCraft Official Channel TV", channelId: "UCITMEM000000000000001", handle: "/@it_member", duration: "22:00" }),
+  makeLockupItem({ videoId: "sub_batch_1", title: "Batch Channel One Episode", channelName: "Batch Creator Alpha", channelId: "UCBATCH000000000000001", handle: "/@batch_ch1", duration: "16:12" }),
+  makeLockupItem({ videoId: "sub_batch_2", title: "Batch Channel Two Episode", channelName: "Batch Creator Beta", channelId: "UCBATCH000000000000002", handle: "/@batch_ch2", duration: "19:33" }),
+  // Handleless UC title-fallback video + same-named cross-UC impostor in FEsubscriptions.
+  makeLockupItem({ videoId: "sub_hl_gal_1", title: "Handleless Gal Member Episode", channelName: "Handleless Gal Member", channelId: "", handle: "/@hl_gal_mem", duration: "15:10" }),
+  makeLockupItem({ videoId: "sub_same_name_other_uc", title: "Impostor Same Name Different UC", channelName: "Handleless Gal Member", channelId: "UCOTHERNAME00000000009", handle: "/@impostor_gal", duration: "16:20" }),
+  // PocketTube handleless UC title-fallback videos (expose only /@c3, /@c4, /@shared_hdl).
+  makeLockupItem({ videoId: "sub_pt_c3", title: "Rust Borrow Checker Notes", channelName: "Channel 3", channelId: "", handle: "/@c3", duration: "11:20" }),
+  makeLockupItem({ videoId: "sub_pt_c4", title: "Web CSS Grid Layout Tricks", channelName: "Channel 4", channelId: "", handle: "/@c4", duration: "13:40" }),
+  makeLockupItem({ videoId: "sub_pt_ambig", title: "Shared Title Broadcast", channelName: "Shared Title", channelId: "", handle: "/@shared_hdl", duration: "10:15" }),
+  // Unrelated subscribed channel (must never appear in gal or IT workspaces).
+  makeLockupItem({ videoId: "sub_other_1", title: "Weekend Baking Sourdough", channelName: "Baker Daily", channelId: "UCBAKER000000000000001", handle: "/@baker_daily", duration: "17:00" }),
+  makeContItem("subs_cont_p2"),
+];
+
+const SUBS_PAGE_2_ITEMS = [
+  makeLockupItem({ videoId: "sub_gal_p2_1", title: "Gal Sub Page 2 Deep Dive", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "21:15" }),
+  makeLockupItem({ videoId: "sub_gal_p2_2", title: "Gal Sub Two Page 2 Soundtrack", channelName: "Gal Sub Two", channelId: "UCGALSUB00000000000002", handle: "/@gal_sub2", duration: "15:50" }),
+  makeLockupItem({ videoId: "sub_other_p2", title: "Garden Pruning Tips", channelName: "Garden Life", channelId: "UCGARDEN00000000000001", handle: "/@garden_life", duration: "12:10" }),
+];
+
+const handleInnerTube = (pathname, req, body) => {
+  innertubeLog.push({ endpoint: pathname, headers: { ...req.headers }, body });
+
+  if (pathname === "/youtubei/v1/navigation/resolve_url") {
+    const urlStr = String(body?.url || "");
+    if (urlStr.includes("/@gal_lowfreq")) {
+      return { endpoint: { browseEndpoint: { browseId: "UCGALLOWFREQ0000000001", params: "EgZ2aWRlb3PyBgQKAjoA" } } };
+    }
+    if (urlStr.includes("/@batch_ch1")) {
+      return { endpoint: { browseEndpoint: { browseId: "UCBATCH000000000000001", params: "EgZ2aWRlb3PyBgQKAjoA" } } };
+    }
+    return { endpoint: { browseEndpoint: { browseId: "UCFALLBACK000000000001", params: "EgZ2aWRlb3PyBgQKAjoA" } } };
+  }
+
+  if (pathname === "/youtubei/v1/browse") {
+    if (body?.continuation === "subs_cont_p2") {
+      return { onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: SUBS_PAGE_2_ITEMS } }] };
+    }
+    if (body?.continuation === "ch_lowfreq_p2") {
+      return {
+        metadata: {
+          channelMetadataRenderer: {
+            title: "Gal LowFreq Archive",
+            externalId: "UCGALLOWFREQ0000000001",
+            vanityChannelUrl: "http://www.youtube.com/@gal_lowfreq",
+            avatar: { thumbnails: [{ url: "https://example.com/lowfreq-av.jpg" }] },
+          },
+        },
+        onResponseReceivedActions: [
+          {
+            appendContinuationItemsAction: {
+              continuationItems: [
+                makeLockupItem({ videoId: "lowfreq_v3", title: "LowFreq Retro VN Retrospective Pt 3", withAvatar: false, duration: "27:00" }),
+              ],
+            },
+          },
+        ],
+      };
+    }
+    if (body?.browseId === "FEsubscriptions") {
+      return {
+        contents: {
+          twoColumnBrowseResultsRenderer: {
+            tabs: [{ tabRenderer: { content: { richGridRenderer: { contents: SUBS_PAGE_1_ITEMS } } } }],
+          },
+        },
+      };
+    }
+    if (body?.browseId === "FEchannels") {
+      const makeCh = (cid, handle, title) => ({
+        channelRenderer: {
+          channelId: cid,
+          title: { simpleText: title },
+          thumbnail: { thumbnails: [{ url: `https://example.com/${cid}.jpg` }] },
+          navigationEndpoint: {
+            commandMetadata: { webCommandMetadata: { url: handle } },
+            browseEndpoint: { browseId: cid, canonicalBaseUrl: handle },
+          },
+        },
+      });
+      return {
+        contents: {
+          twoColumnBrowseResultsRenderer: {
+            tabs: [
+              {
+                tabRenderer: {
+                  content: {
+                    sectionListRenderer: {
+                      contents: [
+                        {
+                          itemSectionRenderer: {
+                            contents: [
+                              makeCh("UCGALSUB00000000000001", "/@gal_sub1", "Gal Sub Studio"),
+                              makeCh("UCGALSUB00000000000002", "/@gal_sub2", "Gal Sub Two"),
+                              makeCh("UCGALLOWFREQ0000000001", "/@gal_lowfreq", "Gal LowFreq Archive"),
+                              makeCh("UCBATCH000000000000001", "/@batch_ch1", "Batch Creator Alpha"),
+                              makeCh("UCBATCH000000000000002", "/@batch_ch2", "Batch Creator Beta"),
+                              makeCh("UCHLIMP000000000000001", "/@hl_imp_handle", "Handleless Imported"),
+                              makeCh("UCITMEM000000000000001", "/@it_member", "KernelCraft Official Channel TV"),
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+    }
+    if (String(body?.browseId || "").startsWith("UC")) {
+      const bid = body.browseId;
+      // 2026 single-channel /videos browse uses lockupViewModel WITHOUT decoratedAvatarViewModel;
+      // channel metadata comes from top-level metadata.channelMetadataRenderer.
+      const channelMetaMap = {
+        UCGALLOWFREQ0000000001: { title: "Gal LowFreq Archive", handle: "/@gal_lowfreq", prefix: "lowfreq" },
+        UCBATCH000000000000001: { title: "Batch Creator Alpha", handle: "/@batch_ch1", prefix: "batch1" },
+      };
+      const meta = channelMetaMap[bid];
+      if (!meta) {
+        return {
+          contents: {
+            twoColumnBrowseResultsRenderer: {
+              tabs: [{ tabRenderer: { content: { richGridRenderer: { contents: [] } } } }],
+            },
+          },
+        };
+      }
+      const items = [
+        makeLockupItem({ videoId: `${meta.prefix}_v1`, title: `${meta.title} Backfill Video 1`, withAvatar: false, duration: "20:15" }),
+        makeLockupItem({ videoId: `${meta.prefix}_v2`, title: `${meta.title} Backfill Video 2`, withAvatar: false, duration: "18:05" }),
+        makeLockupItem({ videoId: `${meta.prefix}_short`, title: `${meta.title} Short`, withAvatar: false, duration: "0:30" }),
+        // Foreign collab video with explicit author & channel-recommendation lockup must never leak into workspace.
+        makeLockupItem({ videoId: "foreign_collab_v1", title: "Foreign Collab Featured", channelName: "Foreign Collab", channelId: "UCFOREIGN0000000000001", handle: "/@foreign_collab", withAvatar: true, duration: "14:00" }),
+        {
+          richItemRenderer: {
+            content: {
+              lockupViewModel: {
+                contentType: "LOCKUP_CONTENT_TYPE_CHANNEL",
+                contentId: "UCCHANREC0000000000001",
+                metadata: { lockupMetadataViewModel: { title: { content: "Recommended Channel Card" } } },
+              },
+            },
+          },
+        },
+      ];
+      if (bid === "UCGALLOWFREQ0000000001") items.push(makeContItem("ch_lowfreq_p2"));
+      return {
+        metadata: {
+          channelMetadataRenderer: {
+            title: meta.title,
+            externalId: bid,
+            vanityChannelUrl: `http://www.youtube.com${meta.handle}`,
+            avatar: { thumbnails: [{ url: `https://example.com/${meta.prefix}-av.jpg` }] },
+          },
+        },
+        contents: {
+          twoColumnBrowseResultsRenderer: {
+            tabs: [{ tabRenderer: { content: { richGridRenderer: { contents: items } } } }],
+          },
+        },
+      };
+    }
+  }
+
+  if (pathname === "/youtubei/v1/search") {
+    if (body?.continuation) {
+      const m = /^search_p(\d+)_(.+)$/.exec(body.continuation);
+      const pageNo = m ? Number(m[1]) : 2;
+      const slug = m ? m[2] : "more";
+      const items = [];
+      for (let i = 0; i < 12; i++) {
+        items.push(
+          makeVideoRendererItem({
+            videoId: `sr_${slug}_p${pageNo}_${i}`,
+            title: `Search Page ${pageNo} [${slug}] Video ${i}`,
+            channelName: `Explore Creator ${pageNo}-${i}`,
+            channelId: `UCEXP${pageNo}${String(i).padStart(17, "0")}`,
+            handle: `/@explore_${slug}_${pageNo}_${i}`,
+            duration: "14:25",
+          }),
+        );
+      }
+      const contItems = [{ itemSectionRenderer: { contents: items } }];
+      if (pageNo < 3) contItems.push(makeContItem(`search_p${pageNo + 1}_${slug}`));
+      return { onResponseReceivedCommands: [{ appendContinuationItemsAction: { continuationItems: contItems } }] };
+    }
+
+    const q = String(body?.query || "default");
+    const slug = createHash("md5").update(q).digest("hex").slice(0, 6);
+    const items = [
+      // Intentional duplicate of FEsubscriptions video to verify deduplication keeps member badge.
+      makeVideoRendererItem({ videoId: "sub_gal_1", title: "Gal Sub 2026 Review Ep 1 (Search Dup)", channelName: "Gal Sub Studio", channelId: "UCGALSUB00000000000001", handle: "/@gal_sub1", duration: "18:45" }),
+      // Search video sharing a handleless member's title MUST NOT match as member or learn handle.
+      makeVideoRendererItem({ videoId: `sr_${slug}_impostor`, title: `Search Same Name Trap for ${q}`, channelName: "Handleless Search Only", channelId: "UCSRIMPOSTOR0000000001", handle: "/@sr_impostor", duration: "13:10" }),
+      // Noise items that MUST be filtered out: Short (<60s), Playlist (list=), and blockWords hit.
+      makeVideoRendererItem({ videoId: `sr_${slug}_short`, title: `Short for ${q}`, channelName: "Short Maker", channelId: "UCSHORT000000000000001", handle: "/@short_maker", duration: "0:35", urlPrefix: "/shorts/" }),
+      makeVideoRendererItem({ videoId: `sr_${slug}_list`, title: `Playlist for ${q}`, channelName: "Mix Channel", channelId: "UCMIX00000000000000001", handle: "/@mix_ch", duration: "45:00", playlistId: "PLMIX1" }),
+      makeVideoRendererItem({ videoId: `sr_${slug}_blocked`, title: `BlockedSpoiler Review for ${q}`, channelName: "Spoiler Guy", channelId: "UCSPOIL000000000000001", handle: "/@spoiler_guy", duration: "16:00" }),
+    ];
+    for (let i = 0; i < 13; i++) {
+      items.push(
+        makeVideoRendererItem({
+          videoId: `sr_${slug}_1_${i}`,
+          title: `Explore [${q}] Result #${i}`,
+          channelName: `Discovery ${slug} #${i}`,
+          channelId: `UCDISC${slug}${String(i).padStart(12, "0")}`,
+          handle: `/@disc_${slug}_${i}`,
+          duration: `${10 + (i % 9)}:15`,
+        }),
+      );
+    }
+    return {
+      contents: {
+        twoColumnSearchResultsRenderer: {
+          primaryContents: {
+            sectionListRenderer: {
+              contents: [{ itemSectionRenderer: { contents: items } }, makeContItem(`search_p2_${slug}`)],
+            },
+          },
+        },
+      },
+    };
+  }
+
+  return {};
+};
+
 const server = https.createServer({ key: fs.readFileSync(dir + "/k.pem"), cert: fs.readFileSync(dir + "/c.pem") }, (req, res) => {
   const pathname = new URL(req.url, "https://www.youtube.com").pathname;
   if (pathname === "/favicon.ico") return res.writeHead(204).end();
+  if (pathname.startsWith("/youtubei/v1/")) {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      let body = {};
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      } catch {
+        body = {};
+      }
+      const payload = handleInnerTube(pathname, req, body);
+      res.writeHead(200, { "content-type": "application/json;charset=utf-8" }).end(JSON.stringify(payload));
+    });
+    return;
+  }
   const html =
     pathname === "/watch"
       ? WATCH_PAGE
@@ -552,136 +954,36 @@ await page.waitForFunction(() => ![...document.querySelectorAll("#ytt-guide-grou
 check("two-click inline delete removes group without blocking confirm dialog", true);
 await page.locator(".ytt-guide-manage-btn").click();
 
-// Clicking a group on /watch navigates to /feed/subscriptions while retaining active filter.
+// Clicking a sidebar group on /watch navigates to Home (/) and opens #ytt-group-workspace.
 await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "科技" }).locator(".ytt-guide-main").click();
-await page.waitForURL(/\/feed\/subscriptions/);
-await page.waitForSelector(".ytt-filter-bar");
-
-// ---- subscriptions feed filtering, filter bar, pills, drawer, continuation -------------
-const visibleSubs = () =>
-  page.evaluate(() => [...document.querySelectorAll('ytd-browse[page-subtype="subscriptions"] .video')].filter((el) => getComputedStyle(el).display !== "none").map((el) => el.id));
-check(
-  "clicking sidebar group on /watch navigates to subscriptions and filters matching channels (including UC alias)",
-  (await visibleSubs()).join() === "s1,s1-uc,s2",
-  await visibleSubs(),
-);
-const shelfAndCont = await page.evaluate(() => ({
-  promoHidden: document.querySelector(".promo-shelf")?.hasAttribute("data-ytt-group-hidden"),
-  contVisible: getComputedStyle(document.getElementById("cont-sentinel")).display !== "none" && !document.getElementById("cont-sentinel").hasAttribute("data-ytt-group-hidden"),
-}));
-check("group filtering hides non-continuation shelves while preserving continuation item", shelfAndCont.promoHidden && shelfAndCont.contVisible, shelfAndCont);
-
-await page.locator(".ytt-filter-pill", { hasText: "硬件" }).click();
-await page.waitForFunction(() => [...document.querySelectorAll('ytd-browse[page-subtype="subscriptions"] .video')].filter((el) => getComputedStyle(el).display !== "none").length === 2);
-check("subgroup filter pill narrows feed to subgroup channels only", (await visibleSubs()).join() === "s1,s1-uc", await visibleSubs());
-
-await page.locator(".ytt-filter-pill", { hasText: "全部" }).click();
-await page.waitForFunction(() => [...document.querySelectorAll('ytd-browse[page-subtype="subscriptions"] .video')].filter((el) => getComputedStyle(el).display !== "none").length === 3);
-
-// Dynamically inserted card gets filtered immediately by MutationObserver.
-await page.evaluate(() => {
-  const c = document.querySelector('ytd-browse[page-subtype="subscriptions"] #contents');
-  c.insertAdjacentHTML("beforeend", '<ytd-rich-item-renderer class="video" id="s-late"><a href="/watch?v=sl">v</a><h3>Late</h3><a href="/@c9">Channel 9</a></ytd-rich-item-renderer>');
-});
-await page.waitForFunction(() => document.getElementById("s-late")?.hasAttribute("data-ytt-group-hidden"));
-check("dynamically inserted feed cards are filtered in real time", true);
-
-// Channel drawer & removing a channel from group.
-await page.locator('[data-ytt-action="toggle-channels"]').click();
-await page.waitForSelector(".ytt-filter-channels .ytt-channel-chip");
-const chipLinks = await page.evaluate(() => [...document.querySelectorAll(".ytt-channel-chip-link")].map((a) => a.getAttribute("href")).sort());
-check("channel drawer lists clickable channel links for the active group", JSON.stringify(chipLinks) === JSON.stringify(["/@c1", "/@c2"]), chipLinks);
-await page.locator('.ytt-channel-chip[data-channel-key="/@c2"] .ytt-channel-chip-remove').click();
-await page.waitForFunction(() => document.getElementById("s2")?.hasAttribute("data-ytt-group-hidden"));
-check("removing a channel in the filter bar updates the feed immediately", (await visibleSubs()).join() === "s1,s1-uc", await visibleSubs());
-
-await page.locator('[data-ytt-action="clear-filter"]').click();
-await page.waitForFunction(() => document.querySelectorAll("[data-ytt-group-hidden]").length === 0 && !document.querySelector(".ytt-filter-subbar"));
-const clearedBarState = await page.evaluate(() => ({
-  hasBar: Boolean(document.querySelector(".ytt-filter-bar")),
-  hasSubbar: Boolean(document.querySelector(".ytt-filter-subbar")),
-  activeTab: document.querySelector(".ytt-group-tab.ytt-active")?.textContent.trim(),
-  placedBeforeContents:
-    document.querySelector('ytd-browse[page-subtype="subscriptions"] ytd-rich-grid-renderer > .ytt-filter-bar')?.nextElementSibling?.id === "contents",
+await page.waitForSelector("#ytt-group-workspace");
+const watchToWorkspace = await page.evaluate(() => ({
+  pathname: location.pathname,
+  hash: location.hash,
+  title: document.querySelector("#ytt-group-workspace .ytt-ws-title")?.textContent?.trim(),
+  hasLegacyFilterBar: Boolean(document.querySelector(".ytt-filter-bar")),
+  nativeHidden: document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents')?.hidden === true,
 }));
 check(
-  "clearing filter restores all videos, hides active subbar, and keeps persistent top group tab bar with 全部 active",
-  (await visibleSubs()).length === 6 && clearedBarState.hasBar && !clearedBarState.hasSubbar && clearedBarState.activeTab === "全部" && clearedBarState.placedBeforeContents,
-  clearedBarState,
+  "clicking sidebar group on /watch navigates to / and opens #ytt-group-workspace with zero legacy .ytt-filter-bar",
+  watchToWorkspace.pathname === "/" &&
+    watchToWorkspace.hash.startsWith("#ytt-group=") &&
+    watchToWorkspace.title === "科技" &&
+    !watchToWorkspace.hasLegacyFilterBar &&
+    watchToWorkspace.nativeHidden,
+  watchToWorkspace,
 );
 
-// ---- home feed filtering & coexistence with filter.js / grid.js / speed.js -------------
-await page.goto("https://www.youtube.com/");
-await page.waitForSelector("#ytt-guide-groups");
-await page.waitForSelector(".ytt-filter-bar .ytt-group-tabs");
-const unfilteredHomeBar = await page.evaluate(() => ({
-  tabs: [...document.querySelectorAll(".ytt-group-tabs .ytt-group-tab")].map((b) => b.textContent.trim()),
-  activeTab: document.querySelector(".ytt-group-tabs .ytt-group-tab.ytt-active")?.textContent.trim(),
-  hasSubbar: Boolean(document.querySelector(".ytt-filter-subbar")),
-  placedBeforeContents:
-    document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > .ytt-filter-bar')?.nextElementSibling?.id === "contents",
-  insideContents: Boolean(document.querySelector('ytd-browse[page-subtype="home"] #contents .ytt-filter-bar')),
-}));
+// Clicking sidebar 首页 exits #ytt-group-workspace cleanly and restores Home native feed.
+await page.locator('ytd-guide-renderer a[href="/"]').click();
+await page.waitForFunction(() => !document.getElementById("ytt-group-workspace") && document.querySelector('ytd-browse[page-subtype="home"] #contents')?.hidden === false);
 check(
-  "unfiltered home page mounts persistent [全部 | groups...] top tab bar before #contents without entering #contents",
-  JSON.stringify(unfilteredHomeBar.tabs) === JSON.stringify(["全部", "科技", "生活"]) &&
-    unfilteredHomeBar.activeTab === "全部" &&
-    !unfilteredHomeBar.hasSubbar &&
-    unfilteredHomeBar.placedBeforeContents &&
-    !unfilteredHomeBar.insideContents,
-  unfilteredHomeBar,
+  "clicking sidebar Home exits #ytt-group-workspace and restores native Home with .ytt-native-chip tabs",
+  await page.evaluate(() => {
+    const chips = [...document.querySelectorAll(".ytt-native-chip")].map((b) => b.textContent.trim());
+    return !location.hash && JSON.stringify(chips) === JSON.stringify(["科技", "生活"]) && !document.querySelector(".ytt-filter-bar");
+  }),
 );
-
-// Test top tab bar <-> sidebar two-way sync, subgroup pills ("全部 科技" + "硬件"), and top tab toggle.
-await page.locator('.ytt-group-tab', { hasText: "科技" }).click();
-await page.waitForSelector(".ytt-filter-subbar");
-const syncedOnSelect = await page.evaluate(() => ({
-  topActive: document.querySelector(".ytt-group-tab.ytt-active")?.textContent.trim(),
-  sidebarActive: document.querySelector("#ytt-guide-groups .ytt-guide-item.ytt-active .ytt-guide-name")?.textContent.trim(),
-  pills: [...document.querySelectorAll(".ytt-filter-pill")].map((b) => b.textContent.trim()),
-  modeActive: document.querySelector(".ytt-mode-btn.ytt-active")?.dataset.yttMode,
-}));
-check(
-  "clicking a top group tab filters Home (defaulting to topic mode), syncs sidebar highlight, and shows subgroup pills",
-  syncedOnSelect.topActive === "科技" &&
-    syncedOnSelect.sidebarActive === "科技" &&
-    JSON.stringify(syncedOnSelect.pills) === JSON.stringify(["全部 科技", "硬件"]) &&
-    syncedOnSelect.modeActive === "topic",
-  syncedOnSelect,
-);
-await page.locator(".ytt-filter-pill", { hasText: "硬件" }).click();
-await page.waitForFunction(() => document.querySelector(".ytt-filter-bar-title")?.textContent.trim() === "科技 / 硬件");
-// While subgroup "硬件" is active, clicking top tab "科技" switches back to parent group "科技".
-await page.locator('.ytt-group-tab', { hasText: "科技" }).click();
-await page.waitForFunction(() => document.querySelector(".ytt-filter-bar-title")?.textContent.trim() === "科技");
-// Clicking active Level-1 top tab "科技" again toggles back to 全部.
-await page.locator('.ytt-group-tab', { hasText: "科技" }).click();
-await page.waitForFunction(() => !document.querySelector(".ytt-filter-subbar") && document.querySelector(".ytt-group-tab.ytt-active")?.textContent.trim() === "全部");
-check("top tab returns subgroup to parent group, and clicking active parent tab toggles back to 全部", true);
-
-await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "科技" }).locator(".ytt-guide-main").click();
-await page.waitForSelector(".ytt-filter-subbar");
-const metaBeforeBlock = await page.locator(".ytt-filter-bar-meta").textContent();
-await popup.fill("#blockWords", "Title 1 of");
-await page.waitForFunction(() => document.getElementById("v1")?.hasAttribute("data-ytt-blocked") && document.querySelector(".ytt-filter-bar-meta")?.textContent.includes("显示 0 个视频"));
-const coexist = await page.evaluate(() => ({
-  v1Blocked: document.getElementById("v1").hasAttribute("data-ytt-blocked"),
-  v1GroupHidden: document.getElementById("v1").hasAttribute("data-ytt-group-hidden"),
-  v2Blocked: document.getElementById("v2").hasAttribute("data-ytt-blocked"),
-  v2GroupHidden: document.getElementById("v2").hasAttribute("data-ytt-group-hidden"),
-  speedBtn: document.querySelector(".ytt-speed")?.textContent,
-  metaAfterBlock: document.querySelector(".ytt-filter-bar-meta")?.textContent,
-}));
-check(
-  "home group filtering uses [data-ytt-group-hidden] without interfering with [data-ytt-blocked] or speed.js, and updates visible count when blockWords changes",
-  metaBeforeBlock.includes("显示 1 个视频") && coexist.v1Blocked && !coexist.v1GroupHidden && !coexist.v2Blocked && coexist.v2GroupHidden && coexist.speedBtn === "1×" && coexist.metaAfterBlock.includes("显示 0 个视频"),
-  { metaBeforeBlock, ...coexist },
-);
-await page.locator('[data-ytt-action="clear-filter"]').click();
-await page.waitForFunction(() => document.querySelectorAll("[data-ytt-group-hidden]").length === 0);
-check("clearing home group filter keeps [data-ytt-blocked] intact", await page.evaluate(() => document.getElementById("v1").hasAttribute("data-ytt-blocked")));
-await popup.fill("#blockWords", "");
-await page.waitForTimeout(700);
 
 // ---- >8KB CJK multi-shard chrome.storage.sync round-trip & LWW tombstone merge ---------
 const syncResult = await popup.evaluate(async () => {
@@ -1320,25 +1622,17 @@ check(
   ptImportState,
 );
 
-// Navigate to /feed/subscriptions where cards only carry /@handle author links (no /channel/UC... for Channel 3 & Channel 4).
-await page.goto("https://www.youtube.com/feed/subscriptions");
+// Open Dev & Code workspace on Home -> FEsubscriptions returns /@c3 & /@c4 (no UC IDs),
+// matched by normalized channel title, rendered in #ytt-group-workspace, and lazily backfilled.
+await page.goto("https://www.youtube.com/");
 await page.waitForSelector("#ytt-guide-groups");
-// Add a decoy card mentioning Channel 4 inside <h3> title (must NOT match) and an ambiguous-title card.
-await page.evaluate(() => {
-  const c = document.querySelector('ytd-browse[page-subtype="subscriptions"] #contents');
-  c.insertAdjacentHTML(
-    "beforeend",
-    '<ytd-rich-item-renderer class="video" id="s-title-mention"><a href="/watch?v=stm">v</a><h3>Collab with <a href="/@c4">Channel 4</a></h3><a href="/@other_author">Other Author</a></ytd-rich-item-renderer>' +
-      '<ytd-rich-item-renderer class="video" id="s-ambig"><a href="/watch?v=sam">v</a><h3>Ambig Video</h3><a href="/@shared_hdl">Shared Title</a></ytd-rich-item-renderer>',
-  );
-});
-
 await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "Dev & Code" }).locator(".ytt-guide-main").click();
-await page.waitForSelector(".ytt-filter-subbar");
+await page.waitForSelector("#ytt-group-workspace .ytt-video-card");
+const ptWorkspaceIds = await page.evaluate(() => [...document.querySelectorAll("#ytt-group-workspace .ytt-video-card")].map((c) => c.dataset.videoId));
 check(
-  "handleless imported UC channels match /@handle feed cards by channel title immediately while ignoring @mentions inside video titles",
-  (await visibleSubs()).join() === "s3,s4",
-  await visibleSubs(),
+  "handleless imported UC channels match /@handle FEsubscriptions items by normalized channel title inside #ytt-group-workspace",
+  ptWorkspaceIds.includes("sub_pt_c3") && ptWorkspaceIds.includes("sub_pt_c4") && !ptWorkspaceIds.includes("sub_other_1"),
+  ptWorkspaceIds,
 );
 
 // Wait for debounced lazy handle backfill to persist onto both UC records and propagate to popup + storage.sync.
@@ -1370,20 +1664,20 @@ const backfillCheck = await popup.evaluate(async () => {
   };
 });
 check(
-  "feed title match lazily backfills /@handle onto UC records in local and storage.sync without altering memberships, and keeps title @mentions excluded after backfill",
+  "workspace title match lazily backfills /@handle onto UC records in local and storage.sync without altering memberships",
   backfillCheck.ch1Handle === "/@c3" &&
     JSON.stringify(backfillCheck.ch1Mems) === JSON.stringify(["s_pt_rust", "g_pt_retro"]) &&
     backfillCheck.ch2Handle === "/@c4" &&
     backfillCheck.syncCh2Handle === "/@c4" &&
     backfillCheck.remainingHandleless === 0 &&
-    backfillCheck.filterKeysHasC4 &&
-    (await visibleSubs()).join() === "s3,s4",
-  { ...backfillCheck, visibleAfterBackfill: await visibleSubs() },
+    backfillCheck.filterKeysHasC4,
+  backfillCheck,
 );
 
-// Ambiguous duplicate-title channels still display when their group is filtered, without corrupting storage handles.
+// Ambiguous duplicate-title channels still display in Ambig A workspace without corrupting storage handles.
 await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id]', { hasText: "Ambig A" }).locator(".ytt-guide-main").click();
-await page.waitForFunction(() => document.querySelector(".ytt-filter-bar-title")?.textContent === "Ambig A");
+await page.waitForFunction(() => document.querySelector("#ytt-group-workspace .ytt-ws-title")?.textContent === "Ambig A");
+await page.waitForSelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_pt_ambig"]');
 await page.waitForTimeout(220);
 const ambigState = await popup.evaluate(async () => {
   const local = await YTTGroups.getLocal();
@@ -1393,9 +1687,9 @@ const ambigState = await popup.evaluate(async () => {
   };
 });
 check(
-  "duplicate handleless channel titles across groups still filter visible cards without binding an ambiguous handle",
-  (await visibleSubs()).join() === "s-ambig" && ambigState.aHandle === null && ambigState.bHandle === null,
-  { visible: await visibleSubs(), ...ambigState },
+  "duplicate handleless channel titles across groups still render in workspace without binding an ambiguous handle",
+  ambigState.aHandle === null && ambigState.bHandle === null,
+  ambigState,
 );
 
 // Visiting /channel/UC... directly resolves handle by exact channelId even when channel title was shared.
@@ -1537,7 +1831,8 @@ const topicStoreRes = await popup.evaluate(async () => {
       { id: "g_vt", name: "VTuber", order: 1, collapsed: false, updatedAt: ts, subgroups: [] },
       { id: "g_gal", name: "Galgame", order: 2, collapsed: false, updatedAt: ts, subgroups: [] },
       { id: "g_crypto", name: "Crypto", order: 3, collapsed: false, updatedAt: ts, subgroups: [] },
-      { id: "g_legacy", name: "Legacy No Keywords", order: 4, collapsed: false, updatedAt: ts, subgroups: [] },
+      { id: "g_skill", name: "Skill", order: 4, collapsed: false, updatedAt: ts, subgroups: [] },
+      { id: "g_legacy", name: "Legacy No Keywords", order: 5, collapsed: false, updatedAt: ts, subgroups: [] },
     ],
     channels: {
       "/@it_member": { key: "/@it_member", name: "KernelCraft Official Channel TV", memberships: ["g_it"], updatedAt: ts },
@@ -1614,6 +1909,9 @@ const topicStoreRes = await popup.evaluate(async () => {
   const vtMatcher = YTTGroups.buildTopicMatcher(restored, "g_vt");
   const galMatcher = YTTGroups.buildTopicMatcher(restored, "g_gal");
   const cryptoMatcher = YTTGroups.buildTopicMatcher(restored, "g_crypto");
+  const skillMatcher = YTTGroups.buildTopicMatcher(restored, "g_skill");
+  const galQueries = YTTGroups.buildDirectionQueries(restored, "g_gal");
+  const skillQueries = YTTGroups.buildDirectionQueries(restored, "g_skill");
 
   return {
     legacyGroupOmitsKeywords,
@@ -1635,6 +1933,7 @@ const topicStoreRes = await popup.evaluate(async () => {
     vtMatches: vtMatcher.matches("【歌枠】深夜の弾き語り配信") && vtMatcher.matches("Hololive Moments"),
     galMatchesAndBounds:
       galMatcher.matches("2026年新作美少女ゲーム") &&
+      galMatcher.matches("おすすめビジュアルノベル") &&
       galMatcher.matches("Best Visual Novel ADV") &&
       !galMatcher.matches("Outdoor Adventure Vlog") &&
       !galMatcher.matches("Art Gallery Walk"),
@@ -1642,6 +1941,9 @@ const topicStoreRes = await popup.evaluate(async () => {
       cryptoMatcher.matches("ETH Staking Guide") &&
       cryptoMatcher.matches("区块链技术原理") &&
       !cryptoMatcher.matches("Cooking Method Tutorial"),
+    skillMatches: skillMatcher.matches("完整工作流实战教程") && skillMatcher.matches("Workflow Guide"),
+    galQueries,
+    skillQueries,
   };
 });
 check(
@@ -1655,381 +1957,504 @@ check(
   topicStoreRes,
 );
 check(
-  "buildTopicMatcher enforces ALL-CAPS English stopword rule for IT, <=4 ASCII boundaries, multilingual domain expansion, and channel noise stripping",
+  "buildTopicMatcher and buildDirectionQueries cover IT stopword/bounds, gal ビジュアルノベル, skill domain, and channel noise stripping",
   topicStoreRes.itMatchesUpper &&
     topicStoreRes.itMatchesDomain &&
     topicStoreRes.itMatchesCustomAndSub &&
     topicStoreRes.itRejectsStopwordsAndSubstrings &&
     topicStoreRes.vtMatches &&
     topicStoreRes.galMatchesAndBounds &&
-    topicStoreRes.cryptoMatchesAndBounds,
+    topicStoreRes.cryptoMatchesAndBounds &&
+    topicStoreRes.skillMatches &&
+    topicStoreRes.galQueries.join(" ").includes("ビジュアルノベル") &&
+    topicStoreRes.skillQueries.length >= 1,
   topicStoreRes,
 );
 
-// ---- Home topic mode UI, keywords drawer, focus preservation, and mode toggle ----------
-await page.goto("https://www.youtube.com/");
-await page.waitForSelector(".ytt-filter-bar .ytt-group-tabs");
-// Populate synthetic Home feed cards with member, topic-matched, stopword-trap, and unrelated videos.
-await page.evaluate(() => {
-  const contents = document.querySelector('ytd-browse[page-subtype="home"] #contents');
-  contents.innerHTML = [
-    '<ytd-rich-item-renderer class="video" id="h-member"><a href="/watch?v=hm">t</a><h3>Weekly Channel Update</h3><a href="/@it_member">KernelCraft Official Channel TV</a></ytd-rich-item-renderer>',
-    '<ytd-rich-item-renderer class="video" id="h-it-domain"><a href="/watch?v=hd">t</a><h3>Building a Rust Compiler</h3><a href="/@unsub_dev">Unsubscribed Dev</a></ytd-rich-item-renderer>',
-    '<ytd-rich-item-renderer class="video" id="h-it-caps"><a href="/watch?v=hc">t</a><h3>日本IT業界の現実</h3><a href="/@unsub_jp">Tokyo Talks</a></ytd-rich-item-renderer>',
-    '<ytd-rich-item-renderer class="video" id="h-it-trap1"><a href="/watch?v=ht1">t</a><h3>How it works with baking bread</h3><a href="/@baker">Bread Baker</a></ytd-rich-item-renderer>',
-    '<ytd-rich-item-renderer class="video" id="h-it-trap2"><a href="/watch?v=ht2">t</a><h3>It is simple gardening</h3><a href="/@garden">Garden Tips</a></ytd-rich-item-renderer>',
-    '<ytd-rich-item-renderer class="video" id="h-custom-plain"><a href="/watch?v=hcp">t</a><h3>Zig Allocators Explained</h3><a href="/@unsub_zig">LowLevel</a></ytd-rich-item-renderer>',
-    '<ytd-rich-item-renderer class="video" id="h-custom-re"><a href="/watch?v=hcr">t</a><h3>WebGPU Compute Pipeline</h3><a href="/@unsub_gpu">ShaderLab</a></ytd-rich-item-renderer>',
-    '<ytd-rich-item-renderer class="video" id="h-vtuber"><a href="/watch?v=hvt">t</a><h3>【歌枠】深夜の弾き語り配信</h3><a href="/@unsub_vt">Virtual Singer</a></ytd-rich-item-renderer>',
-    '<ytd-rich-item-renderer class="video" id="h-gal"><a href="/watch?v=hgal">t</a><h3>新作美少女ゲームレビュー</h3><a href="/@unsub_gal">VN Review</a></ytd-rich-item-renderer>',
-    '<ytd-rich-item-renderer class="video" id="h-adv-trap"><a href="/watch?v=hadv">t</a><h3>Mountain Adventure Vlog</h3><a href="/@hiker">Trail Hiker</a></ytd-rich-item-renderer>',
-  ].join("");
+// ---- Phase 3 Mind-set 1: Home Native Top Chips + #ytt-direction-stage (Mock InnerTube) ----
+await popup.evaluate(async () => {
+  await chrome.storage.local.remove([YTTGroups.LOCAL_KEY, YTTGroups.SYNC_ERROR_KEY]);
+  await chrome.storage.sync.clear();
 });
-const visibleHome = () =>
-  page.evaluate(() => [...document.querySelectorAll('ytd-browse[page-subtype="home"] .video')].filter((el) => getComputedStyle(el).display !== "none").map((el) => el.id));
-
-await page.locator('.ytt-group-tab', { hasText: "IT" }).click();
-await page.waitForSelector(".ytt-filter-subbar");
-const itHomeInitial = await visibleHome();
-const topicMarkCheck = await page.evaluate(() => ({
-  memberHasTopicAttr: document.getElementById("h-member").hasAttribute("data-ytt-topic-match"),
-  domainHasTopicAttr: document.getElementById("h-it-domain").hasAttribute("data-ytt-topic-match"),
-}));
-check(
-  "Home topic mode matches member channel + IT domain/ALL-CAPS videos while rejecting 'How it works' and 'It is simple'",
-  itHomeInitial.join() === "h-member,h-it-domain,h-it-caps" && !topicMarkCheck.memberHasTopicAttr && topicMarkCheck.domainHasTopicAttr,
-  { itHomeInitial, topicMarkCheck },
-);
-
-// Open 主题词 drawer, verify auto tags, test focus/value preservation across background DOM mutations,
-// then add custom plain + regex keywords and delete one.
-await page.locator('[data-ytt-action="toggle-keywords"]').click();
-await page.waitForSelector(".ytt-filter-keywords .ytt-keyword-input");
-const autoTagCount = await page.locator(".ytt-filter-keywords .ytt-keyword-tag").count();
-await page.locator(".ytt-keyword-input").focus();
-await page.locator(".ytt-keyword-input").fill("Zi");
-// Simulate background YouTube feed cards arriving while user is mid-typing.
-await page.evaluate(() => {
-  const contents = document.querySelector('ytd-browse[page-subtype="home"] #contents');
-  contents.insertAdjacentHTML(
-    "beforeend",
-    '<ytd-rich-item-renderer class="video" id="h-bg-arrived"><a href="/watch?v=hbg">t</a><h3>Linux Kernel 7.0 Release</h3><a href="/@unsub_lin">SysDaily</a></ytd-rich-item-renderer>',
-  );
-});
-await page.waitForFunction(() => document.querySelector(".ytt-filter-bar-meta")?.textContent.includes("显示 4 个视频"));
-const draftPreserved = await page.evaluate(() => {
-  const inp = document.querySelector(".ytt-keyword-input");
-  return { value: inp?.value, focused: document.activeElement === inp };
-});
-check(
-  "主题词 drawer displays auto-expanded tags and preserves keyword input focus & draft across live feed DOM mutations",
-  autoTagCount >= 5 && draftPreserved.value === "Zi" && draftPreserved.focused,
-  { autoTagCount, draftPreserved },
-);
-
-await page.locator(".ytt-keyword-input").fill("Zig");
-await page.locator(".ytt-keyword-input").press("Enter");
-await page.waitForFunction(() => !document.getElementById("h-custom-plain")?.hasAttribute("data-ytt-group-hidden"));
-await page.locator(".ytt-keyword-input").fill("/webgpu\\s+compute/i");
-await page.locator(".ytt-keyword-input").press("Enter");
-await page.waitForFunction(() => !document.getElementById("h-custom-re")?.hasAttribute("data-ytt-group-hidden"));
-const kwActionLabel = await page.locator('[data-ytt-action="toggle-keywords"]').textContent();
-check(
-  "adding plain and /regex/i keywords in 主题词 drawer matches Home cards immediately and updates count badge",
-  kwActionLabel === "主题词 (4)" && (await visibleHome()).includes("h-custom-plain") && (await visibleHome()).includes("h-custom-re"),
-  { kwActionLabel, visible: await visibleHome() },
-);
-
-// Remove custom keyword "Zig" via × button.
-await page.locator('.ytt-keyword-chip[data-keyword="Zig"] .ytt-keyword-chip-remove').click();
-await page.waitForFunction(() => document.getElementById("h-custom-plain")?.hasAttribute("data-ytt-group-hidden"));
-check("removing a custom keyword via × updates Home filtering immediately", !(await visibleHome()).includes("h-custom-plain"), await visibleHome());
-
-// Verify topic matcher cache invalidates when an LWW merge updates IT keywords with a timestamp
-// older than state.updatedAt (so merged state.updatedAt does not increase).
-await page.evaluate(() => {
-  const contents = document.querySelector('ytd-browse[page-subtype="home"] #contents');
-  contents.insertAdjacentHTML(
-    "beforeend",
-    '<ytd-rich-item-renderer class="video" id="h-lww-kw"><a href="/watch?v=hlww">t</a><h3>Haskell Monads Explained</h3><a href="/@unsub_hs">FP Lab</a></ytd-rich-item-renderer>',
-  );
-});
-await page.waitForFunction(() => document.getElementById("h-lww-kw")?.hasAttribute("data-ytt-group-hidden"));
-const sameUpdatedAtMerge = await popup.evaluate(async () => {
-  const cur = await YTTGroups.getLocal();
-  const baseTs = cur.updatedAt;
-  const itGroup = cur.groups.find((g) => g.id === "g_it");
-  // Bump an unrelated group far ahead so state.updatedAt stays fixed at baseTs + 50000.
+await popup.waitForFunction(() => YTTGroups.getCached().groups.length === 0);
+await popup.evaluate(async () => {
+  const ts = Date.now();
   await YTTGroups.importJson({
     version: 1,
-    updatedAt: baseTs + 50000,
-    groups: [{ id: "g_legacy", name: "Legacy Bumped", order: 4, collapsed: false, updatedAt: baseTs + 50000, subgroups: [] }],
-    channels: {},
+    updatedAt: ts,
+    groups: [
+      { id: "g_gal", name: "gal", order: 0, collapsed: false, updatedAt: ts, subgroups: [] },
+      { id: "g_it", name: "IT", order: 1, collapsed: false, updatedAt: ts, subgroups: [] },
+      { id: "g_skill", name: "Skill", order: 2, collapsed: false, updatedAt: ts, subgroups: [] },
+    ],
+    channels: {
+      "/@gal_sub1": { key: "/@gal_sub1", handle: "/@gal_sub1", channelId: "/channel/UCGALSUB00000000000001", name: "Gal Sub Studio", memberships: ["g_gal"], updatedAt: ts },
+      "/@gal_sub2": { key: "/@gal_sub2", handle: "/@gal_sub2", channelId: "/channel/UCGALSUB00000000000002", name: "Gal Sub Two", memberships: ["g_gal"], updatedAt: ts },
+      "/@gal_lowfreq": { key: "/@gal_lowfreq", handle: "/@gal_lowfreq", name: "Gal LowFreq Archive", memberships: ["g_gal"], updatedAt: ts },
+      "/channel/UCGALHL000000000000001": { key: "/channel/UCGALHL000000000000001", channelId: "/channel/UCGALHL000000000000001", name: "Handleless Gal Member", memberships: ["g_gal"], updatedAt: ts },
+      "/channel/UCGALHL000000000000002": { key: "/channel/UCGALHL000000000000002", channelId: "/channel/UCGALHL000000000000002", name: "Handleless Search Only", memberships: ["g_gal"], updatedAt: ts },
+      "/channel/UCHLIMP000000000000001": { key: "/channel/UCHLIMP000000000000001", channelId: "/channel/UCHLIMP000000000000001", name: "Handleless Imported", memberships: ["g_gal"], updatedAt: ts },
+      "/@unsub_grouped_only": { key: "/@unsub_grouped_only", handle: "/@unsub_grouped_only", name: "Unsubscribed Grouped Only", memberships: ["g_gal"], updatedAt: ts },
+      "/@it_member": { key: "/@it_member", handle: "/@it_member", channelId: "/channel/UCITMEM000000000000001", name: "KernelCraft Official Channel TV", memberships: ["g_it"], updatedAt: ts },
+    },
     tombstones: {},
   });
-  const tsBefore = (await YTTGroups.getLocal()).updatedAt;
-  // Now merge an IT keyword update whose timestamp is newer than g_it.updatedAt but strictly < state.updatedAt.
-  await YTTGroups.importJson({
-    version: 1,
-    updatedAt: itGroup.updatedAt + 100,
-    groups: [{ ...itGroup, keywords: [...(itGroup.keywords || []), "Haskell"], updatedAt: itGroup.updatedAt + 100 }],
-    channels: {},
-    tombstones: {},
-  });
-  const tsAfter = (await YTTGroups.getLocal()).updatedAt;
-  return { tsBefore, tsAfter };
+  await chrome.storage.local.set({ blockWords: ["BlockedSpoiler"] });
+  await YTTGroups.flushSync();
 });
-await page.waitForFunction(() => !document.getElementById("h-lww-kw")?.hasAttribute("data-ytt-group-hidden"));
-check(
-  "topic matcher cache invalidates after LWW merge even when state.updatedAt stays unchanged",
-  sameUpdatedAtMerge.tsBefore === sameUpdatedAtMerge.tsAfter && (await visibleHome()).includes("h-lww-kw"),
-  sameUpdatedAtMerge,
-);
 
-// Toggle to 仅组内频道 -> hides all non-member topic-matched videos.
-await page.locator('[data-ytt-mode="channels"]').click();
-await page.waitForFunction(() => document.getElementById("h-it-domain")?.hasAttribute("data-ytt-group-hidden"));
-check("switching Home mode to 仅组内频道 hides unsubscribed topic videos and keeps only member channels", (await visibleHome()).join() === "h-member", await visibleHome());
-
-// Toggle back to 含同主题推荐 and verify VTuber & Galgame domain expansion.
-await page.locator('[data-ytt-mode="topic"]').click();
-await page.locator('.ytt-group-tab', { hasText: "VTuber" }).click();
-await page.waitForFunction(() => !document.getElementById("h-vtuber")?.hasAttribute("data-ytt-group-hidden"));
-const vtVisible = await visibleHome();
-await page.locator('.ytt-group-tab', { hasText: "Galgame" }).click();
-await page.waitForFunction(() => !document.getElementById("h-gal")?.hasAttribute("data-ytt-group-hidden"));
-const galVisible = await visibleHome();
-check(
-  "switching top tabs applies VTuber and Galgame domain expansions without false-matching Adventure",
-  vtVisible.join() === "h-vtuber" && galVisible.join() === "h-gal",
-  { vtVisible, galVisible },
-);
-
-// Subscriptions defaults to 仅组内频道 and can be toggled to 含同主题推荐 on demand.
-await page.locator('.ytt-group-tab', { hasText: "全部" }).click();
-await page.goto("https://www.youtube.com/feed/subscriptions");
-await page.waitForSelector(".ytt-filter-bar .ytt-group-tabs");
-await page.evaluate(() => {
-  const c = document.querySelector('ytd-browse[page-subtype="subscriptions"] #contents');
-  c.insertAdjacentHTML(
-    "afterbegin",
-    '<ytd-rich-item-renderer class="video" id="sub-topic-rust"><a href="/watch?v=sr">v</a><h3>Rust Async Internals</h3><a href="/@other_rust">Other Rust</a></ytd-rich-item-renderer>',
-  );
-});
-await page.locator('.ytt-group-tab', { hasText: "IT" }).click();
-await page.waitForSelector(".ytt-filter-subbar");
-const subsDefaultMode = await page.evaluate(() => ({
-  mode: document.querySelector(".ytt-mode-btn.ytt-active")?.dataset.yttMode,
-  rustHidden: document.getElementById("sub-topic-rust").hasAttribute("data-ytt-group-hidden"),
-}));
-await page.locator('[data-ytt-mode="topic"]').click();
-await page.waitForFunction(() => !document.getElementById("sub-topic-rust")?.hasAttribute("data-ytt-group-hidden"));
-check(
-  "Subscriptions defaults to 仅组内频道 and can toggle 含同主题推荐 on demand",
-  subsDefaultMode.mode === "channels" && subsDefaultMode.rustHidden,
-  subsDefaultMode,
-);
-await page.locator('.ytt-group-tab', { hasText: "全部" }).click();
-
-// ---- cross-world bounded auto-continuation pump (grid.js MAIN <-> groups.js ISOLATED) --
-// Case 1: Initial feed has only 2 matching cards; mock Polymer continuation appends 4 matching
-// cards per batch asynchronously -> automatically pumps until >= 16 visible matches and stops cleanly.
+innertubeLog.length = 0;
 await page.goto("https://www.youtube.com/");
-await page.waitForSelector(".ytt-filter-bar .ytt-group-tabs");
-await page.evaluate(() => {
-  const contents = document.querySelector('ytd-browse[page-subtype="home"] #contents');
-  const card = (id, title, href, author) =>
-    `<ytd-rich-item-renderer class="video" id="${id}"><a href="/watch?v=${id}">t</a><h3>${title}</h3><a href="${href}">${author}</a></ytd-rich-item-renderer>`;
-  const initial = [];
-  for (let i = 0; i < 2; i++) initial.push(card(`p-init-m-${i}`, `Rust Match Init ${i}`, `/@u_m_${i}`, `Dev ${i}`));
-  for (let i = 0; i < 8; i++) initial.push(card(`p-init-x-${i}`, `Cooking Video ${i}`, `/@u_x_${i}`, `Chef ${i}`));
-  contents.innerHTML = initial.join("");
+await page.waitForSelector(".ytt-native-chip");
 
-  const cont = document.createElement("ytd-continuation-item-renderer");
-  cont.id = "mock-cont-grow";
-  window.__pumpGrowCalls = 0;
-  let batchNo = 0;
-  cont.polymerController = {
-    spinnerActive: false,
-    triggerContinuation() {
-      window.__pumpGrowCalls++;
-      const curBatch = ++batchNo;
-      setTimeout(() => {
-        const frag = document.createElement("div");
-        const html = [];
-        for (let i = 0; i < 4; i++) html.push(card(`p-b${curBatch}-m-${i}`, `TypeScript Batch ${curBatch}-${i}`, `/@u_bm_${curBatch}_${i}`, `Coder ${i}`));
-        for (let i = 0; i < 6; i++) html.push(card(`p-b${curBatch}-x-${i}`, `Travel Vlog ${curBatch}-${i}`, `/@u_bx_${curBatch}_${i}`, `Traveler ${i}`));
-        frag.innerHTML = html.join("");
-        while (frag.firstElementChild) contents.insertBefore(frag.firstElementChild, cont);
-      }, 60);
-    },
+const chipPlacement = await page.evaluate(() => {
+  const chips = [...document.querySelectorAll("ytd-feed-filter-chip-bar-renderer #chips > *")];
+  const labels = chips.map((el) => el.textContent.replace(/\s+/g, " ").trim());
+  return {
+    legacyFilterBars: document.querySelectorAll(".ytt-filter-bar").length,
+    labels,
+    firstNativeId: chips[0]?.id,
+    afterGalId: chips[4]?.id,
   };
-  contents.append(cont);
 });
-await page.locator('.ytt-group-tab', { hasText: "IT" }).click();
-await page.waitForFunction(() => {
-  const vis = [...document.querySelectorAll('ytd-browse[page-subtype="home"] .video')].filter((el) => getComputedStyle(el).display !== "none").length;
-  const meta = document.querySelector(".ytt-filter-bar-meta")?.textContent || "";
-  return vis >= 16 && !meta.includes("正在加载更多");
-}, { timeout: 6000 });
-const growCallsAtStop = await page.evaluate(() => window.__pumpGrowCalls);
-await page.waitForTimeout(1100);
-const growAfterSettle = await page.evaluate(() => ({
-  callsAfterWait: window.__pumpGrowCalls,
-  visibleCount: [...document.querySelectorAll('ytd-browse[page-subtype="home"] .video')].filter((el) => getComputedStyle(el).display !== "none").length,
-  meta: document.querySelector(".ytt-filter-bar-meta")?.textContent || "",
+check(
+  "Home injects .ytt-native-chip right after native 全部 and before 音乐 with zero legacy .ytt-filter-bar",
+  chipPlacement.legacyFilterBars === 0 &&
+    chipPlacement.firstNativeId === "native-chip-all" &&
+    chipPlacement.afterGalId === "native-chip-music" &&
+    JSON.stringify(chipPlacement.labels) === JSON.stringify(["全部", "gal", "IT", "Skill", "音乐", "游戏", "最近上传"]),
+  chipPlacement,
+);
+
+// Click gal direction chip -> concurrent FEsubscriptions + search, SAPISIDHASH, >=20 deduped cards in one batch.
+await page.locator('.ytt-native-chip[data-ytt-group-id="g_gal"]').click();
+await page.waitForSelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_gal_1"]');
+await page.waitForFunction(() => document.querySelectorAll("#ytt-direction-stage .ytt-video-card").length >= 20);
+
+const galStageCheck = await page.evaluate(() => {
+  const cards = [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")];
+  const ids = cards.map((c) => c.dataset.videoId);
+  const uniqueIds = new Set(ids);
+  const memberCards = cards.filter((c) => c.dataset.member === "true");
+  const memberBadges = document.querySelectorAll("#ytt-direction-stage .ytt-card-member-badge").length;
+  const titles = cards.map((c) => c.querySelector(".ytt-card-title")?.textContent || "");
+  const allChip = document.getElementById("native-chip-all");
+  const allActiveBg = getComputedStyle(allChip.querySelector(".ytChipShapeChip")).backgroundColor;
+  const gridCols = getComputedStyle(document.querySelector("#ytt-direction-stage .ytt-video-grid")).getPropertyValue("--ytt-cols").trim();
+  const nativeContents = document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents');
+  return {
+    cardCount: cards.length,
+    uniqueCount: uniqueIds.size,
+    memberCount: memberCards.length,
+    memberBadges,
+    exploreCount: cards.length - memberCards.length,
+    hasShort: ids.some((id) => id.includes("short")),
+    hasList: ids.some((id) => id.includes("list")),
+    hasBlocked: titles.some((t) => t.includes("BlockedSpoiler")),
+    hasImpostorSubAsMember: Boolean(document.querySelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_same_name_other_uc"]')),
+    searchImpostorMarkedMember: [...document.querySelectorAll('#ytt-direction-stage .ytt-video-card[data-video-id*="_impostor"]')].some((c) => c.dataset.member === "true"),
+    nativeContentsHidden: nativeContents?.hidden === true && getComputedStyle(nativeContents).display === "none",
+    allChipDimmed: allChip.hasAttribute("data-ytt-native-dimmed") && allChip.hasAttribute("selected"),
+    allActiveBg,
+    gridCols: Number(gridCols),
+    noExtraToolbar: !document.querySelector("#ytt-direction-stage .ytt-filter-bar, #ytt-direction-stage .ytt-ws-chrome"),
+  };
+});
+
+// Validate SAPISIDHASH SHA-1 header on InnerTube requests.
+const authReqs = innertubeLog.filter((r) => r.headers.authorization);
+const validSapisidHash =
+  authReqs.length >= 2 &&
+  authReqs.every((r) => {
+    const m = /^SAPISIDHASH (\d+)_([0-9a-f]{40})$/.exec(r.headers.authorization || "");
+    if (!m) return false;
+    const expected = createHash("sha1").update(`${m[1]} ${MOCK_SAPISID} https://www.youtube.com`).digest("hex");
+    return m[2] === expected && r.headers["x-origin"] === "https://www.youtube.com" && r.headers["x-goog-authuser"] === "0";
+  });
+const subsReqCountAfterGal = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/browse" && r.body?.browseId === "FEsubscriptions").length;
+const galSearchQueries = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search" && r.body?.query).map((r) => r.body.query);
+
+check(
+  "clicking gal direction chip sends valid SAPISIDHASH InnerTube requests, filters Shorts/lists/blockWords, deduplicates & interleaves >=20 cards with member badges, dims native 全部, and obeys --ytt-cols",
+  validSapisidHash &&
+    subsReqCountAfterGal === 1 &&
+    galSearchQueries.join(" ").includes("ビジュアルノベル") &&
+    galStageCheck.cardCount >= 20 &&
+    galStageCheck.cardCount <= 24 &&
+    galStageCheck.uniqueCount === galStageCheck.cardCount &&
+    galStageCheck.memberCount >= 3 &&
+    galStageCheck.memberBadges === galStageCheck.memberCount &&
+    galStageCheck.exploreCount >= 15 &&
+    !galStageCheck.hasShort &&
+    !galStageCheck.hasList &&
+    !galStageCheck.hasBlocked &&
+    !galStageCheck.hasImpostorSubAsMember &&
+    !galStageCheck.searchImpostorMarkedMember &&
+    galStageCheck.nativeContentsHidden &&
+    galStageCheck.allChipDimmed &&
+    galStageCheck.allActiveBg !== "rgb(15, 15, 15)" &&
+    galStageCheck.gridCols === 5 &&
+    galStageCheck.noExtraToolbar,
+  { validSapisidHash, subsReqCountAfterGal, galSearchQueries, ...galStageCheck },
+);
+
+// Regression #1 & #3: Wait for passive @handle backfill on Handleless Gal Member, assert search/cross-UC impostors
+// were NEVER learned, AND confirm scrolling the STILL-OPEN gal direction stage paginates without losing session!
+await popup.waitForFunction(() => YTTGroups.getCached().channels["/channel/UCGALHL000000000000001"]?.handle === "/@hl_gal_mem");
+const impostorLearnCheck = await popup.evaluate(async () => {
+  const local = await YTTGroups.getLocal();
+  return {
+    legitBackfilled: local.channels["/channel/UCGALHL000000000000001"]?.handle === "/@hl_gal_mem",
+    searchImpostorNotLearned: !local.channels["/channel/UCGALHL000000000000002"]?.handle,
+  };
+});
+const galCountBeforeScroll = await page.locator("#ytt-direction-stage .ytt-video-card").count();
+await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+await page.waitForFunction((prev) => document.querySelectorAll("#ytt-direction-stage .ytt-video-card").length >= prev + 16, galCountBeforeScroll, { timeout: 6000 });
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.waitForFunction(() => !document.querySelector("#ytt-direction-stage .ytt-stage-footer")?.textContent?.includes("正在加载"));
+check(
+  "passive @handle backfill ignores search/cross-UC impostors and preserves active Home direction pagination session",
+  impostorLearnCheck.legitBackfilled && impostorLearnCheck.searchImpostorNotLearned && (await page.locator("#ytt-direction-stage .ytt-video-card").count()) >= galCountBeforeScroll + 16,
+  { ...impostorLearnCheck, galCountBeforeScroll, galCountAfterScroll: await page.locator("#ytt-direction-stage .ytt-video-card").count() },
+);
+
+// Regression #5 (Direction stage): YouTube SPA replacing ytd-rich-grid-renderer re-parents #ytt-direction-stage cleanly
+// and hides the rebuilt native #contents with display:none!
+const galCountBeforeRebuild = await page.locator("#ytt-direction-stage .ytt-video-card").count();
+await page.evaluate(() => {
+  const browse = document.querySelector('ytd-browse[page-subtype="home"]');
+  const oldGrid = browse.querySelector("ytd-rich-grid-renderer");
+  const header = oldGrid.querySelector("#header");
+  const newGrid = document.createElement("ytd-rich-grid-renderer");
+  newGrid.id = "rebuilt-grid-dir";
+  if (header) newGrid.append(header);
+  const newContents = document.createElement("div");
+  newContents.id = "contents";
+  newContents.innerHTML = '<ytd-rich-item-renderer class="video"><h3>Rebuilt Native</h3></ytd-rich-item-renderer>';
+  newGrid.append(newContents);
+  oldGrid.replaceWith(newGrid);
+});
+await page.waitForFunction(() => document.querySelector("#rebuilt-grid-dir > #ytt-direction-stage .ytt-video-card"));
+const dirRebuildCheck = await page.evaluate(() => {
+  const contents = document.querySelector("#rebuilt-grid-dir > #contents");
+  return {
+    cardsPreserved: document.querySelectorAll("#rebuilt-grid-dir > #ytt-direction-stage .ytt-video-card").length,
+    rebuiltNativeDisplay: contents ? getComputedStyle(contents).display : "",
+  };
+});
+check(
+  "rebuilding ytd-rich-grid-renderer re-parents #ytt-direction-stage with cards intact and keeps rebuilt native #contents display:none",
+  dirRebuildCheck.cardsPreserved === galCountBeforeRebuild && dirRebuildCheck.rebuiltNativeDisplay === "none",
+  { galCountBeforeRebuild, ...dirRebuildCheck },
+);
+
+// Switch to IT direction chip -> FEsubscriptions 60s cache MUST be reused (0 extra FEsubscriptions requests!).
+await page.locator('.ytt-native-chip[data-ytt-group-id="g_it"]').click();
+await page.waitForSelector('#ytt-direction-stage .ytt-video-card[data-video-id="sub_it_1"]');
+const subsReqCountAfterIt = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/browse" && r.body?.browseId === "FEsubscriptions").length;
+check(
+  "switching to IT direction chip reuses the 60s FEsubscriptions memory cache with zero redundant browse requests",
+  subsReqCountAfterIt === 1,
+  { subsReqCountAfterGal, subsReqCountAfterIt },
+);
+
+// Scroll near bottom of #ytt-direction-stage -> batch continuation appends 16~20 new deduped cards.
+const countBeforeScroll = await page.locator("#ytt-direction-stage .ytt-video-card").count();
+await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+await page.waitForFunction((prev) => document.querySelectorAll("#ytt-direction-stage .ytt-video-card").length >= prev + 16, countBeforeScroll, { timeout: 6000 });
+const afterScrollStats = await page.evaluate(() => {
+  const ids = [...document.querySelectorAll("#ytt-direction-stage .ytt-video-card")].map((c) => c.dataset.videoId);
+  return { total: ids.length, unique: new Set(ids).size };
+});
+check(
+  "scrolling to bottom of #ytt-direction-stage fetches continuation pages and appends 16~20 new deduped cards",
+  afterScrollStats.total >= countBeforeScroll + 16 && afterScrollStats.unique === afterScrollStats.total,
+  { countBeforeScroll, ...afterScrollStats },
+);
+
+// Clicking native 全部 restores Home #contents in 0ms AND intercepts redundant native click.
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.locator("#native-chip-all button").click();
+await page.waitForFunction(() => !document.getElementById("ytt-direction-stage"));
+const restoreAllCheck = await page.evaluate(() => {
+  const contents = document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents');
+  return {
+    stageGone: !document.getElementById("ytt-direction-stage"),
+    nativeVisible: contents?.hidden === false && getComputedStyle(contents).display !== "none",
+    allUnDimmed: !document.getElementById("native-chip-all").hasAttribute("data-ytt-native-dimmed"),
+    nativeAllClicks: window.__nativeAllClicks,
+  };
+});
+check(
+  "clicking native 全部 restores native Home #contents in 0ms and intercepts redundant YouTube reload",
+  restoreAllCheck.stageGone && restoreAllCheck.nativeVisible && restoreAllCheck.allUnDimmed && restoreAllCheck.nativeAllClicks === 0,
+  restoreAllCheck,
+);
+
+// Re-open gal, then click native 音乐 -> exits stage immediately AND lets YouTube's native 音乐 click fire!
+await page.locator('.ytt-native-chip[data-ytt-group-id="g_gal"]').click();
+await page.waitForSelector("#ytt-direction-stage .ytt-video-card");
+await page.locator("#native-chip-music button").click();
+await page.waitForFunction(() => !document.getElementById("ytt-direction-stage"));
+const restoreMusicCheck = await page.evaluate(() => ({
+  nativeVisible: document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents')?.hidden === false,
+  nativeMusicClicks: window.__nativeMusicClicks,
 }));
 check(
-  "cross-world auto-continuation pumps async batches until >= 16 visible videos and stops cleanly with no runaway calls",
-  growCallsAtStop >= 4 && growAfterSettle.callsAfterWait === growCallsAtStop && growAfterSettle.visibleCount >= 16 && !growAfterSettle.meta.includes("正在加载更多"),
-  { growCallsAtStop, ...growAfterSettle },
+  "clicking another native chip (音乐) closes #ytt-direction-stage and forwards the native click to YouTube",
+  restoreMusicCheck.nativeVisible && restoreMusicCheck.nativeMusicClicks === 1,
+  restoreMusicCheck,
 );
-await page.locator('.ytt-group-tab', { hasText: "全部" }).click();
 
-// Case 2: Stall guard — continuation renderer returns 0 new cards -> stops after 2 ticks cleanly.
-await page.evaluate(() => {
-  const contents = document.querySelector('ytd-browse[page-subtype="home"] #contents');
-  contents.innerHTML =
-    '<ytd-rich-item-renderer class="video" id="stall-m0"><a href="/watch?v=sm0">t</a><h3>Rust Stall Test</h3><a href="/@u_s0">Dev</a></ytd-rich-item-renderer>';
-  const cont = document.createElement("ytd-continuation-item-renderer");
-  cont.id = "mock-cont-stall";
-  window.__pumpStallCalls = 0;
-  cont.polymerController = {
-    spinnerActive: false,
-    triggerContinuation() {
-      window.__pumpStallCalls++;
-    },
+// ---- Phase 3 Mind-set 2: Left Sidebar #ytt-group-workspace + Full Management Panel ----
+innertubeLog.length = 0;
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id="g_gal"] .ytt-guide-main').click();
+await page.waitForSelector('#ytt-group-workspace .ytt-video-card[data-video-id="lowfreq_v1"]');
+
+const wsPureCheck = await page.evaluate(() => {
+  const cards = [...document.querySelectorAll("#ytt-group-workspace .ytt-video-card")];
+  const ids = cards.map((c) => c.dataset.videoId);
+  const channels = cards.map((c) => c.dataset.channelKey);
+  const allowed = new Set(["/@gal_sub1", "/@gal_sub2", "/@gal_lowfreq", "/@hl_gal_mem"]);
+  const lowFreqTitle = document.querySelector('#ytt-group-workspace .ytt-video-card[data-video-id="lowfreq_v1"] .ytt-card-channel')?.textContent?.trim();
+  const nativeContents = document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents');
+  return {
+    hash: location.hash,
+    ids,
+    allPureMembers: cards.length >= 6 && channels.every((k) => allowed.has(k)),
+    hasShort: ids.some((id) => id.includes("short")),
+    hasList: ids.some((id) => id.includes("list")),
+    hasForeignCollab: ids.includes("foreign_collab_v1"),
+    hasChannelLockup: ids.includes("UCCHANREC0000000000001"),
+    nativeContentsDisplayNone: nativeContents ? getComputedStyle(nativeContents).display === "none" : false,
+    lowFreqTitle,
+    stats: document.querySelector("#ytt-group-workspace .ytt-ws-stats")?.textContent?.trim(),
   };
-  contents.append(cont);
 });
-await page.locator('.ytt-group-tab', { hasText: "IT" }).click();
-await page.waitForFunction(() => document.querySelector(".ytt-filter-bar-meta")?.textContent.includes("正在加载更多"));
-await page.waitForFunction(() => !document.querySelector(".ytt-filter-bar-meta")?.textContent.includes("正在加载更多"), { timeout: 4000 });
-const stallCallsAtStop = await page.evaluate(() => window.__pumpStallCalls);
-await page.waitForTimeout(1000);
-const stallCallsLater = await page.evaluate(() => window.__pumpStallCalls);
+const wsSearchCalls = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search").length;
+const wsResolveCalls = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/navigation/resolve_url" && r.body?.url?.includes("/@gal_lowfreq")).length;
 check(
-  "continuation pump stops cleanly after 2 stalled ticks with no growth and clears loading indicator",
-  stallCallsAtStop === 2 && stallCallsLater === 2,
-  { stallCallsAtStop, stallCallsLater },
+  "workspace video stream is 100% pure member channels (zero /search calls), hides native #contents with display:none, and rejects foreign collab & channel-recommendation lockups during backfill",
+  wsSearchCalls === 0 &&
+    wsResolveCalls >= 1 &&
+    wsPureCheck.hash === "#ytt-group=g_gal" &&
+    wsPureCheck.allPureMembers &&
+    !wsPureCheck.hasShort &&
+    !wsPureCheck.hasList &&
+    !wsPureCheck.hasForeignCollab &&
+    !wsPureCheck.hasChannelLockup &&
+    wsPureCheck.nativeContentsDisplayNone &&
+    wsPureCheck.lowFreqTitle === "Gal LowFreq Archive",
+  { wsSearchCalls, wsResolveCalls, ...wsPureCheck },
 );
-await page.locator('.ytt-group-tab', { hasText: "全部" }).click();
 
-// Case 3: 6-batch cap + Scroll Trust Guard — each batch adds only 1 matching card (never reaches 16);
-// pump must stop at 6 batches and synthetic window scroll events MUST NOT reset the cap.
+// Scroll near bottom of #ytt-group-workspace -> loads lowfreq channel continuation (lowfreq_v3) with zero /search calls.
+await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+await page.waitForSelector('#ytt-group-workspace .ytt-video-card[data-video-id="lowfreq_v3"]', { timeout: 6000 });
+await page.evaluate(() => window.scrollTo(0, 0));
+check(
+  "scrolling #ytt-group-workspace paginates member channel continuations without ever calling /search",
+  innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search").length === 0,
+);
+
+// Expand Management Panel -> test two-column batch-add, subgroup CRUD, channel move, remove, keywords & reorder.
+await page.locator('[data-ytt-ws-action="toggle-panel"]').click();
+await page.waitForSelector(".ytt-ws-panel .ytt-ws-batch-item");
+await page.waitForSelector('.ytt-ws-batch-item[data-channel-key="/@batch_ch1"]');
+const rosterSourcesOk = await page.evaluate(() => ({
+  hasDomSub: Boolean(document.querySelector('.ytt-ws-batch-item[data-channel-key="/@dom_sub_extra"]')),
+  hasFeChannelsSub: Boolean(document.querySelector('.ytt-ws-batch-item[data-channel-key="/@batch_ch1"]')),
+  hasBatch2: Boolean(document.querySelector('.ytt-ws-batch-item[data-channel-key="/@batch_ch2"]')),
+  excludesUnsubGrouped: !document.querySelector('.ytt-ws-batch-item[data-channel-key="/@unsub_grouped_only"]'),
+  unsubInMemberList: Boolean(document.querySelector('.ytt-ws-member-row[data-channel-key="/@unsub_grouped_only"]')),
+  noLiteralNullInKeywords: !document.querySelector(".ytt-ws-keywords-body")?.textContent?.includes("null"),
+  noLiteralNullInSidebar: !document.getElementById("ytt-guide-groups")?.textContent?.includes("null"),
+}));
+check(
+  "management panel aggregates strictly subscribed sources (excluding unsubscribed grouped channels) and renders zero literal 'null' text",
+  rosterSourcesOk.hasDomSub &&
+    rosterSourcesOk.hasFeChannelsSub &&
+    rosterSourcesOk.hasBatch2 &&
+    rosterSourcesOk.excludesUnsubGrouped &&
+    rosterSourcesOk.unsubInMemberList &&
+    rosterSourcesOk.noLiteralNullInKeywords &&
+    rosterSourcesOk.noLiteralNullInSidebar,
+  rosterSourcesOk,
+);
+
+// Regression #6: Unchecking a handleless imported UC channel via its @handle roster entry removes it cleanly!
+const hlImpCheckbox = page.locator('.ytt-ws-batch-item[data-channel-key="/@hl_imp_handle"] input[type="checkbox"]');
+const hlImpCheckedBefore = await hlImpCheckbox.isChecked();
+await hlImpCheckbox.uncheck();
+await page.waitForFunction(() => !document.querySelector('.ytt-ws-member-row[data-channel-key="/channel/UCHLIMP000000000000001"]'));
+check("unchecking a handleless imported UC channel by its @handle roster row removes it from the group", hlImpCheckedBefore && !(await hlImpCheckbox.isChecked()));
+
+// Regression #5 (Workspace): Rebuilding ytd-rich-grid-renderer re-parents #ytt-group-workspace with panel & cards intact!
+const wsCardsBeforeRebuild = await page.locator("#ytt-group-workspace .ytt-video-card").count();
 await page.evaluate(() => {
-  const contents = document.querySelector('ytd-browse[page-subtype="home"] #contents');
-  contents.innerHTML =
-    '<ytd-rich-item-renderer class="video" id="cap-m0"><a href="/watch?v=cm0">t</a><h3>Rust Cap Init</h3><a href="/@u_c0">Dev</a></ytd-rich-item-renderer>';
-  const cont = document.createElement("ytd-continuation-item-renderer");
-  cont.id = "mock-cont-cap";
-  window.__pumpCapCalls = 0;
-  cont.polymerController = {
-    spinnerActive: false,
-    triggerContinuation() {
-      const n = ++window.__pumpCapCalls;
-      setTimeout(() => {
-        const div = document.createElement("div");
-        div.innerHTML = `<ytd-rich-item-renderer class="video" id="cap-m${n}"><a href="/watch?v=cm${n}">t</a><h3>Rust Cap ${n}</h3><a href="/@u_c${n}">Dev</a></ytd-rich-item-renderer>`;
-        contents.insertBefore(div.firstElementChild, cont);
-      }, 40);
-    },
+  const browse = document.querySelector('ytd-browse[page-subtype="home"]');
+  const oldGrid = browse.querySelector("ytd-rich-grid-renderer");
+  const header = oldGrid.querySelector("#header");
+  const newGrid = document.createElement("ytd-rich-grid-renderer");
+  newGrid.id = "rebuilt-grid-ws";
+  if (header) newGrid.append(header);
+  const newContents = document.createElement("div");
+  newContents.id = "contents";
+  newContents.innerHTML = '<ytd-rich-item-renderer class="video"><h3>Rebuilt Native WS</h3></ytd-rich-item-renderer>';
+  newGrid.append(newContents);
+  oldGrid.replaceWith(newGrid);
+});
+await page.waitForFunction(() => document.querySelector("#rebuilt-grid-ws > #ytt-group-workspace .ytt-ws-panel"));
+const wsRebuildCheck = await page.evaluate(() => {
+  const contents = document.querySelector("#rebuilt-grid-ws > #contents");
+  return {
+    cardsPreserved: document.querySelectorAll("#rebuilt-grid-ws > #ytt-group-workspace .ytt-video-card").length,
+    panelPreserved: Boolean(document.querySelector("#rebuilt-grid-ws > #ytt-group-workspace .ytt-ws-panel")),
+    rebuiltNativeDisplay: contents ? getComputedStyle(contents).display : "",
   };
-  contents.append(cont);
 });
-await page.locator('.ytt-group-tab', { hasText: "IT" }).click();
-await page.waitForFunction(() => window.__pumpCapCalls >= 6, { timeout: 6000 });
-await page.waitForFunction(() => !document.querySelector(".ytt-filter-bar-meta")?.textContent.includes("正在加载更多"), { timeout: 3000 });
-const capCallsAtStop = await page.evaluate(() => window.__pumpCapCalls);
-// Fire synthetic scroll events (isTrusted === false) to verify Scroll Trust Guard blocks cap reset.
-await page.evaluate(() => {
-  window.dispatchEvent(new Event("scroll"));
-  window.dispatchEvent(new Event("scroll"));
-});
-await page.waitForTimeout(1000);
-const capCallsAfterSyntheticScroll = await page.evaluate(() => window.__pumpCapCalls);
 check(
-  "continuation pump caps at 6 batches and ignores synthetic scroll events (isTrusted guard)",
-  capCallsAtStop === 6 && capCallsAfterSyntheticScroll === 6,
-  { capCallsAtStop, capCallsAfterSyntheticScroll },
+  "rebuilding ytd-rich-grid-renderer re-parents #ytt-group-workspace with cards and open panel intact while keeping rebuilt native #contents display:none",
+  wsRebuildCheck.cardsPreserved === wsCardsBeforeRebuild && wsRebuildCheck.panelPreserved && wsRebuildCheck.rebuiltNativeDisplay === "none",
+  { wsCardsBeforeRebuild, ...wsRebuildCheck },
 );
-await page.locator('.ytt-group-tab', { hasText: "全部" }).click();
 
-// Case 4: CSS-hidden matched cards (Shorts & Mixes hidden by content.css, PLUS matched cards
-// nested inside hidden ytd-rich-section-renderer shelves) must NOT count toward visibleCount or
-// satisfy the 16-video continuation target, AND a late-arriving continuation renderer must NOT
-// find the pump budget prematurely exhausted.
-await popup.uncheck("#hideShelves");
-await page.waitForTimeout(100);
-await page.evaluate(() => {
-  const contents = document.querySelector('ytd-browse[page-subtype="home"] #contents');
-  const html = [];
-  // 2 visible matching videos + 8 Shorts + 8 Mixes + 14 matching cards nested inside 2 shelves (no continuation yet!).
-  for (let i = 0; i < 2; i++) {
-    html.push(`<ytd-rich-item-renderer class="video" id="css-vis-${i}"><a href="/watch?v=cv${i}">t</a><h3>Rust Visible ${i}</h3><a href="/@u_cv_${i}">Dev</a></ytd-rich-item-renderer>`);
-  }
-  for (let i = 0; i < 8; i++) {
-    html.push(`<ytd-rich-item-renderer class="short" id="css-short-${i}"><a href="/shorts/rs${i}">t</a><h3>Rust Short ${i}</h3><a href="/@u_cs_${i}">Dev</a></ytd-rich-item-renderer>`);
-  }
-  for (let i = 0; i < 8; i++) {
-    html.push(`<ytd-rich-item-renderer class="mix" id="css-mix-${i}"><a href="/watch?v=rm${i}&list=RDrm${i}">t</a><h3>Rust Mix ${i}</h3><a href="/@u_cm_${i}">Dev</a></ytd-rich-item-renderer>`);
-  }
-  for (let s = 0; s < 2; s++) {
-    const shelfCards = [];
-    for (let j = 0; j < 7; j++) {
-      shelfCards.push(`<ytd-rich-item-renderer class="video" id="shelf-v-${s}-${j}"><a href="/watch?v=sv${s}_${j}">t</a><h3>Rust Shelf Card ${s}-${j}</h3><a href="/@u_sv_${s}_${j}">Dev</a></ytd-rich-item-renderer>`);
-    }
-    html.push(`<ytd-rich-section-renderer class="topic-shelf" id="nested-shelf-${s}"><ytd-rich-shelf-renderer>${shelfCards.join("")}</ytd-rich-shelf-renderer></ytd-rich-section-renderer>`);
-  }
-  contents.innerHTML = html.join("");
-});
-await page.locator('.ytt-group-tab', { hasText: "IT" }).click();
-await page.waitForSelector(".ytt-filter-subbar");
+// Search subscribed channels -> check /@batch_ch1 -> one-click batch add remaining /@batch_ch2.
+await page.locator(".ytt-ws-sub-search").fill("Batch Creator");
+await page.waitForFunction(() => document.querySelectorAll(".ytt-ws-batch-item").length === 2);
+await page.locator('.ytt-ws-batch-item[data-channel-key="/@batch_ch1"] input[type="checkbox"]').check();
+await page.waitForSelector('.ytt-ws-member-row[data-channel-key="/@batch_ch1"]');
+await page.locator(".ytt-ws-batch-add-all").click();
+await page.waitForSelector('.ytt-ws-member-row[data-channel-key="/@batch_ch2"]');
+check(
+  "checking and batch-adding subscribed channels in management panel immediately updates member list and channel count",
+  (await page.locator("#ytt-group-workspace .ytt-ws-stats").textContent()).includes("8 个频道"),
+  await page.locator("#ytt-group-workspace .ytt-ws-stats").textContent(),
+);
+
+// Create subgroup "悬疑ADV", move /@batch_ch1 into it via dropdown, switch to subgroup, rename & two-click delete subgroup, remove /@batch_ch2.
+await page.locator('[data-ytt-ws-action="new-subgroup"]').click();
+await page.locator(".ytt-ws-sub-create-form input").fill("悬疑ADV");
+await page.locator(".ytt-ws-sub-create-form input").press("Enter");
+await page.waitForSelector('.ytt-ws-pill:has-text("悬疑ADV")');
+
+const advSubId = await page.evaluate(() => [...document.querySelectorAll(".ytt-ws-pill")].find((b) => b.textContent === "悬疑ADV")?.dataset.yttSubPill);
+await page.locator('.ytt-ws-member-row[data-channel-key="/@batch_ch1"] .ytt-ws-subgroup-select').selectOption(advSubId);
 await page.waitForTimeout(150);
-const beforeLateContMeta = await page.locator(".ytt-filter-bar-meta").textContent();
 
-// Mount continuation renderer AFTER initial filtering ran with no continuation element present.
-await page.evaluate(() => {
-  const contents = document.querySelector('ytd-browse[page-subtype="home"] #contents');
-  const cont = document.createElement("ytd-continuation-item-renderer");
-  cont.id = "mock-cont-late";
-  window.__pumpLateCalls = 0;
-  let batchNo = 0;
-  cont.polymerController = {
-    spinnerActive: false,
-    triggerContinuation() {
-      window.__pumpLateCalls++;
-      const curBatch = ++batchNo;
-      setTimeout(() => {
-        const div = document.createElement("div");
-        const batchHtml = [];
-        for (let i = 0; i < 5; i++) {
-          batchHtml.push(`<ytd-rich-item-renderer class="video" id="late-v-${curBatch}-${i}"><a href="/watch?v=lv${curBatch}_${i}">t</a><h3>Rust Late Batch ${curBatch}-${i}</h3><a href="/@u_lb_${curBatch}_${i}">Dev</a></ytd-rich-item-renderer>`);
-        }
-        div.innerHTML = batchHtml.join("");
-        while (div.firstElementChild) contents.insertBefore(div.firstElementChild, cont);
-      }, 50);
-    },
-  };
-  contents.append(cont);
-});
-await page.waitForFunction(() => {
-  const vis = [...document.querySelectorAll('ytd-browse[page-subtype="home"] ytd-rich-item-renderer')].filter((el) => el.getClientRects().length > 0).length;
-  const meta = document.querySelector(".ytt-filter-bar-meta")?.textContent || "";
-  return vis >= 16 && !meta.includes("正在加载更多");
-}, { timeout: 6000 });
-const lateRes = await page.evaluate(() => ({
-  calls: window.__pumpLateCalls,
-  visibleCount: [...document.querySelectorAll('ytd-browse[page-subtype="home"] ytd-rich-item-renderer')].filter((el) => el.getClientRects().length > 0).length,
-  meta: document.querySelector(".ytt-filter-bar-meta")?.textContent || "",
-}));
+// Switch to subgroup capsule -> pure subgroup videos only!
+await page.locator(`.ytt-ws-pill[data-ytt-sub-pill="${advSubId}"]`).click();
+await page.waitForSelector('#ytt-group-workspace .ytt-video-card[data-video-id="sub_batch_1"]');
+const subPureIds = await page.evaluate(() => [...document.querySelectorAll("#ytt-group-workspace .ytt-video-card")].map((c) => c.dataset.videoId));
 check(
-  "CSS-hidden Shorts/Mixes and nested hidden-shelf cards do not inflate visibleCount, and late-arriving continuation still pumps to >= 16 visible videos",
-  beforeLateContMeta.includes("显示 2 个视频") && lateRes.calls >= 3 && lateRes.visibleCount >= 16 && !lateRes.meta.includes("正在加载更多"),
-  { beforeLateContMeta, ...lateRes },
+  "moving a channel to a newly created subgroup and switching subgroup capsule filters workspace to that subgroup only",
+  subPureIds.includes("sub_batch_1") && !subPureIds.includes("sub_gal_1"),
+  subPureIds,
 );
-await popup.check("#hideShelves");
-await page.locator('.ytt-group-tab', { hasText: "全部" }).click();
+
+// Rename subgroup inline -> "推理视觉小说" -> two-click delete subgroup -> returns cleanly to parent group gal.
+await page.locator('[data-ytt-ws-action="rename-subgroup"]').click();
+await page.locator(".ytt-ws-sub-rename-input").fill("推理视觉小说");
+await page.locator(".ytt-ws-sub-rename-input").press("Enter");
+await page.waitForSelector('.ytt-ws-pill:has-text("推理视觉小说")');
+
+await page.locator('[data-ytt-ws-action="delete-subgroup"]').click();
+await page.waitForFunction(() => document.querySelector('[data-ytt-ws-action="delete-subgroup"]')?.textContent === "确认删除子组?");
+await page.locator('[data-ytt-ws-action="delete-subgroup"]').click();
+await page.waitForFunction(
+  () => location.hash === "#ytt-group=g_gal" && ![...document.querySelectorAll(".ytt-ws-pill")].some((b) => b.textContent === "推理视觉小说"),
+);
+
+// Remove /@batch_ch2 via × button in left column.
+await page.locator('.ytt-ws-member-row[data-channel-key="/@batch_ch2"] .ytt-ws-member-remove').click();
+await page.waitForFunction(() => !document.querySelector('.ytt-ws-member-row[data-channel-key="/@batch_ch2"]'));
+check("subgroup inline rename, two-click delete, and one-click member removal all work without blocking dialogs", true);
+
+// Edit Home direction keywords (plain + /regex/i) inside workspace panel -> preview updates -> verify Home /search query sync!
+await page.locator(".ytt-ws-keyword-input").fill("Key社");
+await page.locator(".ytt-ws-keyword-input").press("Enter");
+await page.waitForSelector('.ytt-keyword-chip[data-keyword="Key社"]');
+await page.locator(".ytt-ws-keyword-input").fill("/visual\\s+novel\\s+ost/i");
+await page.locator(".ytt-ws-keyword-input").press("Enter");
+await page.waitForSelector('.ytt-keyword-chip[data-keyword="/visual\\\\s+novel\\\\s+ost/i"]');
+await page.locator('.ytt-keyword-chip[data-keyword="Key社"] .ytt-keyword-chip-remove').click();
+await page.waitForFunction(() => !document.querySelector('.ytt-keyword-chip[data-keyword="Key社"]'));
+await page.locator(".ytt-ws-keyword-input").fill("Nitroplus");
+await page.locator(".ytt-ws-keyword-input").press("Enter");
+await page.waitForSelector('.ytt-keyword-chip[data-keyword="Nitroplus"]');
+
+const kwPreviewText = await page.evaluate(() => [...document.querySelectorAll(".ytt-ws-query-pill")].map((el) => el.textContent).join(" | "));
+check("direction keywords editor updates search query preview live for both plain and /regex/i keywords", kwPreviewText.includes("Nitroplus") && kwPreviewText.includes("visual novel ost"), kwPreviewText);
+
+// Reorder top-level group gal forward (gal -> after IT) and verify Home native chip bar sync + updated /search query!
+await page.locator('[data-ytt-ws-action="move-group-next"]').click();
+await page.waitForFunction(() => [...document.querySelectorAll("#ytt-guide-groups .ytt-guide-item[data-group-id] .ytt-guide-name")].map((e) => e.textContent).join() === "IT,gal,Skill");
+
+// Exit back to Home via sidebar 首页 -> verify .ytt-native-chip order synced AND clicking gal uses new search query!
+innertubeLog.length = 0;
+await page.locator('ytd-guide-renderer a[href="/"]').click();
+await page.waitForSelector(".ytt-native-chip");
+const reorderedHomeChips = await page.evaluate(() => [...document.querySelectorAll(".ytt-native-chip")].map((b) => b.textContent.trim()));
+await page.locator('.ytt-native-chip[data-ytt-group-id="g_gal"]').click();
+await page.waitForSelector("#ytt-direction-stage .ytt-video-card");
+const updatedSearchQueries = innertubeLog.filter((r) => r.endpoint === "/youtubei/v1/search" && r.body?.query).map((r) => r.body.query);
+check(
+  "reordering groups and editing direction keywords in workspace immediately syncs Home .ytt-native-chip order and invalidates cache to query updated /search terms",
+  JSON.stringify(reorderedHomeChips) === JSON.stringify(["IT", "gal", "Skill"]) &&
+    updatedSearchQueries.some((q) => q.includes("Nitroplus") && q.includes("visual novel ost")),
+  { reorderedHomeChips, updatedSearchQueries },
+);
+
+// Direct PocketTube import inside workspace + browser Back/Forward history navigation.
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id="g_it"] .ytt-guide-main').click();
+await page.waitForFunction(() => location.hash === "#ytt-group=g_it");
+const [wsPtChooser] = await Promise.all([page.waitForEvent("filechooser"), page.locator('[data-ytt-ws-action="import"]').click()]);
+await wsPtChooser.setFiles(ptBackupPath);
+await page.waitForFunction(() => document.querySelector(".ytt-ws-status")?.textContent.includes("已导入并合并"));
+check(
+  "workspace quick import merges PocketTube backups directly in-page",
+  await page.evaluate(() => [...document.querySelectorAll("#ytt-guide-groups .ytt-guide-name")].some((el) => el.textContent === "Dev & Code")),
+);
+
+// Browser Back/Forward history across workspaces and Home.
+await page.locator('#ytt-guide-groups .ytt-guide-item[data-group-id="g_skill"] .ytt-guide-main').click();
+await page.waitForFunction(() => location.hash === "#ytt-group=g_skill" && document.querySelector(".ytt-ws-title")?.textContent === "Skill");
+await page.goBack();
+await page.waitForFunction(() => location.hash === "#ytt-group=g_it" && document.querySelector(".ytt-ws-title")?.textContent === "IT");
+await page.goBack();
+await page.waitForFunction(() => !location.hash && !document.getElementById("ytt-group-workspace") && document.querySelector('ytd-browse[page-subtype="home"] #contents')?.hidden === false);
+await page.goForward();
+await page.waitForFunction(() => location.hash === "#ytt-group=g_it" && document.querySelector(".ytt-ws-title")?.textContent === "IT");
+await page.locator('ytd-masthead a#logo').click();
+await page.waitForFunction(() => !location.hash && !document.getElementById("ytt-group-workspace"));
+check("browser Back/Forward popstate and top logo click navigate cleanly in and out of #ytt-group-workspace", true);
+
+// Deleting the currently active Home direction group exits #ytt-direction-stage and restores native Home immediately.
+await page.locator('.ytt-native-chip[data-ytt-group-id="g_skill"]').click();
+await page.waitForSelector("#ytt-direction-stage .ytt-video-card");
+await popup.evaluate(async () => {
+  await YTTGroups.deleteGroup("g_skill");
+  await YTTGroups.flushSync();
+});
+await page.waitForFunction(() => !document.getElementById("ytt-direction-stage") && !document.querySelector('.ytt-native-chip[data-ytt-group-id="g_skill"]'));
+const deletedActiveDirCheck = await page.evaluate(() => {
+  const contents = document.querySelector('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents');
+  return {
+    stageGone: !document.getElementById("ytt-direction-stage"),
+    chipGone: !document.querySelector('.ytt-native-chip[data-ytt-group-id="g_skill"]'),
+    allUnDimmed: !document.getElementById("native-chip-all")?.hasAttribute("data-ytt-native-dimmed"),
+    nativeRestored: contents?.hidden === false && getComputedStyle(contents).display !== "none",
+  };
+});
+check(
+  "deleting the currently active Home direction group unmounts #ytt-direction-stage, un-dims native 全部, and restores native #contents",
+  deletedActiveDirCheck.stageGone && deletedActiveDirCheck.chipGone && deletedActiveDirCheck.allUnDimmed && deletedActiveDirCheck.nativeRestored,
+  deletedActiveDirCheck,
+);
+
+await popup.fill("#blockWords", "");
+await page.waitForTimeout(200);
 
 check("no errors on the page", errors.length === 0, errors);
 

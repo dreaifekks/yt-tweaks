@@ -40,7 +40,7 @@
   const TOPIC_DOMAIN_RULES = [
     {
       re: /(?<![A-Za-z0-9])(?:gal|galchan|galclub|vn|galgame)(?![A-Za-z0-9])/i,
-      terms: ["galgame", "美少女ゲーム", "ノベルゲーム", "エロゲ", "visual novel", "adv"],
+      terms: ["galgame", "美少女ゲーム", "ノベルゲーム", "ビジュアルノベル", "エロゲ", "visual novel", "adv"],
     },
     {
       re: /(?<![A-Za-z0-9])(?:vtubers?|vup)(?![A-Za-z0-9])/i,
@@ -77,6 +77,10 @@
     {
       re: /(?<![A-Za-z0-9])(?:govtalk|information|talk)(?![A-Za-z0-9])/i,
       terms: ["时政", "新闻", "深度", "评论", "解读"],
+    },
+    {
+      re: /(?<![A-Za-z0-9])(?:skills?|tutorials?|craft|diy)(?![A-Za-z0-9])/i,
+      terms: ["教程", "技巧", "入门", "实战", "技能", "攻略", "tutorial", "guide", "workflow"],
     },
   ];
   const MAX_CHANNEL_AUX_TERMS = 60;
@@ -1119,6 +1123,113 @@
     return { customKeywords, autoTerms, matches };
   };
 
+  const extractRegexSearchHint = (raw) => {
+    const m = /^\/(.+)\/([a-z]*)$/.exec(String(raw || "").trim());
+    if (!m) return "";
+    const cleaned = m[1]
+      .replace(/\\s[+*?]?/g, " ")
+      .replace(/\\[bBdDwW]/g, " ")
+      .replace(/\\([.*+?^${}()|[\]\\/-])/g, "$1")
+      .replace(/\(\?:|\(\?<=|\(\?<!|\(\?=|\(\?!/g, " ")
+      .replace(/[()[\]{}^$*+?]/g, " ")
+      .replace(/\|/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return cleaned.length >= 2 ? cleaned : "";
+  };
+
+  // Build 1-2 concise InnerTube /youtubei/v1/search queries for a group/subgroup direction.
+  const buildDirectionQueries = (state, targetId) => {
+    const found = findTarget(state, targetId);
+    if (!found) return [];
+
+    const scopedNodes = found.kind === "subgroup" ? [found.subgroup] : [found.group, ...found.group.subgroups];
+    const seen = new Set();
+    const customTerms = [];
+    const domainTerms = [];
+    const nameTokens = [];
+
+    const pushUnique = (arr, raw) => {
+      const trimmed = String(raw || "").trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      arr.push(trimmed);
+    };
+
+    for (const node of scopedNodes) {
+      for (const kw of node.keywords || []) {
+        const trimmed = String(kw || "").trim();
+        if (!trimmed) continue;
+        if (/^\/(.+)\/([a-z]*)$/.test(trimmed)) {
+          const hint = extractRegexSearchHint(trimmed);
+          if (hint) pushUnique(customTerms, hint);
+        } else {
+          pushUnique(customTerms, trimmed);
+        }
+      }
+    }
+
+    for (const node of scopedNodes) {
+      const name = node.name || "";
+      for (const rule of TOPIC_DOMAIN_RULES) {
+        if (rule.re.test(name)) {
+          for (const expanded of rule.terms) pushUnique(domainTerms, expanded);
+        }
+      }
+      const cleanedName = name.replace(/(?<![A-Za-z0-9])jp[-_\s]?live(?![A-Za-z0-9])/gi, " ");
+      for (const tok of cleanedName.match(TOPIC_TOKEN_RE) || []) {
+        if (/^\d+$/.test(tok) || tok.length < 2) continue;
+        const low = tok.toLowerCase();
+        if (SHORT_EN_STOPWORDS.has(low)) {
+          if (low === "it" || (tok === tok.toUpperCase() && /[A-Z]/.test(tok))) pushUnique(nameTokens, tok.toUpperCase());
+          continue;
+        }
+        if (GROUP_NAME_STOPWORDS.has(low)) continue;
+        pushUnique(nameTokens, tok);
+      }
+    }
+
+    const queries = [];
+    const addQuery = (q) => {
+      const text = String(q || "").replace(/\s+/g, " ").trim();
+      if (text && !queries.includes(text)) queries.push(text);
+    };
+
+    if (customTerms.length > 0) {
+      if (customTerms.length <= 3) {
+        addQuery(customTerms.join(" "));
+        const base = domainTerms.length > 0 ? domainTerms : nameTokens;
+        if (base.length > 0) addQuery(base.slice(0, 2).join(" "));
+      } else {
+        // Split across two queries so both initial and recently added custom terms are searched.
+        const mid = Math.ceil(customTerms.length / 2);
+        addQuery(customTerms.slice(0, Math.min(3, mid)).join(" "));
+        addQuery(customTerms.slice(Math.max(mid, customTerms.length - 3)).join(" "));
+      }
+    } else if (domainTerms.length >= 2) {
+      addQuery(domainTerms.slice(0, 2).join(" "));
+      const second = domainTerms.slice(2, 4).join(" ");
+      if (second) addQuery(second);
+    } else if (domainTerms.length === 1) {
+      addQuery(domainTerms[0]);
+      if (nameTokens.length > 0) addQuery(nameTokens.slice(0, 2).join(" "));
+    } else {
+      const primaryName = found.kind === "subgroup" ? `${found.group.name} ${found.subgroup.name}` : found.group.name;
+      addQuery(primaryName);
+      if (found.kind === "group" && found.group.subgroups.length > 0) {
+        const subHint = found.group.subgroups
+          .slice(0, 2)
+          .map((s) => s.name)
+          .join(" ");
+        if (subHint) addQuery(`${found.group.name} ${subHint}`);
+      }
+    }
+
+    return queries.slice(0, 2);
+  };
+
   // CRUD mutations.
   const createGroup = (name) => {
     const trimmed = String(name || "").trim();
@@ -1345,6 +1456,72 @@
         ch.updatedAt = ts;
       }
     });
+
+  // Move a channel between a top-level group and any of its subgroups without affecting other groups.
+  const moveChannelWithinGroup = (channelKey, groupId, nextTargetId) =>
+    mutate((draft, ts) => {
+      const ch = findChannel(draft, channelKey);
+      if (!ch) return;
+      const scopeIds = getTargetMemberIds(draft, groupId);
+      if (!scopeIds.has(nextTargetId)) return;
+      const kept = ch.memberships.filter((id) => !scopeIds.has(id));
+      kept.push(nextTargetId);
+      const same = kept.length === ch.memberships.length && kept.every((id) => ch.memberships.includes(id));
+      if (same) return;
+      ch.memberships = kept;
+      ch.updatedAt = ts;
+    });
+
+  // Atomically add multiple channels to a group or subgroup in a single storage/sync mutation.
+  const batchAddChannelsToTarget = (channelInfos, targetId) => {
+    if (!Array.isArray(channelInfos) || channelInfos.length === 0) return Promise.resolve(cachedState);
+    return mutate((draft, ts) => {
+      if (!findTarget(draft, targetId)) return;
+      for (const info of channelInfos) {
+        const normKey = normalizeChannelKey(info?.key || info?.handle || info?.channelId || "");
+        const normHandle = normalizeChannelKey(info?.handle || "");
+        const normCid = normalizeChannelKey(info?.channelId || "");
+        const primaryKey = normKey || normHandle || normCid;
+        if (!primaryKey) continue;
+
+        const existing = findChannel(draft, { key: primaryKey, handle: normHandle, channelId: normCid });
+        if (!existing) {
+          const name = (info?.name || "").trim() || primaryKey.replace(/^\/(?:channel\/|c\/|user\/)?/, "");
+          const rec = { key: primaryKey, name, memberships: [targetId], updatedAt: ts };
+          if (info?.avatar) rec.avatar = info.avatar;
+          if (normHandle.startsWith("/@")) rec.handle = normHandle;
+          else if (primaryKey.startsWith("/@")) rec.handle = primaryKey;
+          if (normCid.startsWith("/channel/")) rec.channelId = normCid;
+          else if (primaryKey.startsWith("/channel/")) rec.channelId = primaryKey;
+          draft.channels[primaryKey] = rec;
+          continue;
+        }
+
+        let changed = false;
+        if (info?.name && info.name.trim() && existing.name !== info.name.trim()) {
+          existing.name = info.name.trim();
+          changed = true;
+        }
+        if (info?.avatar && !existing.avatar) {
+          existing.avatar = info.avatar;
+          changed = true;
+        }
+        if (normHandle.startsWith("/@") && !existing.handle) {
+          existing.handle = normHandle;
+          changed = true;
+        }
+        if (normCid.startsWith("/channel/") && !existing.channelId) {
+          existing.channelId = normCid;
+          changed = true;
+        }
+        if (!existing.memberships.includes(targetId)) {
+          existing.memberships = [...existing.memberships, targetId];
+          changed = true;
+        }
+        if (changed) existing.updatedAt = ts;
+      }
+    });
+  };
 
   // Debounced lazy handle backfill for imported /channel/UC... records once YouTube exposes /@handle.
   // Preserves each channel's existing updatedAt so passive handle learning never overrides a newer
@@ -1972,6 +2149,7 @@
     getChannelLabel,
     getTargetKeywords,
     buildTopicMatcher,
+    buildDirectionQueries,
     createGroup,
     renameGroup,
     deleteGroup,
@@ -1986,6 +2164,8 @@
     removeTargetKeyword,
     setChannelMembership,
     removeChannelFromScope,
+    moveChannelWithinGroup,
+    batchAddChannelsToTarget,
     learnChannelHandles,
     exportJson,
     importJson,

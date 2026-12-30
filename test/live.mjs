@@ -459,36 +459,77 @@ if (onHomeGrid) {
   feed = await census(HOME);
   check("and still only videos", onlyVideos(feed), feed);
 
-  // Verify persistent top group tab bar on real YouTube Home (since 实测分组 exists now).
-  const topTabBar = await page.evaluate(() => {
-    const bar = document.querySelector('ytd-browse[page-subtype="home"]:not([hidden]) ytd-rich-grid-renderer > .ytt-filter-bar');
-    const rect = bar?.getBoundingClientRect();
-    const tabs = [...(bar?.querySelectorAll(".ytt-group-tab") || [])].map((b) => b.textContent.trim());
+  // Verify Phase 3 native chip bar integration on real YouTube Home (since 实测分组 exists now).
+  const nativeChipBar = await page.evaluate(() => {
+    const bar =
+      document.querySelector('ytd-browse[page-subtype="home"]:not([hidden]) ytd-feed-filter-chip-bar-renderer #chips') ||
+      document.querySelector('ytd-browse[page-subtype="home"]:not([hidden]) chip-bar-view-model [role="tablist"]');
+    const children = bar ? [...bar.children] : [];
+    const yttChips = [...document.querySelectorAll(".ytt-native-chip")];
+    const firstYtt = yttChips[0];
+    const rect = firstYtt?.getBoundingClientRect();
     return {
-      present: Boolean(bar),
-      beforeContents: bar?.nextElementSibling?.id === "contents",
+      legacyFilterBars: document.querySelectorAll(".ytt-filter-bar").length,
+      hasBar: Boolean(bar),
+      insertedAtIndex1: Boolean(bar && firstYtt && children[1] === firstYtt),
+      labels: yttChips.map((b) => b.textContent.trim()),
       w: Math.round(rect?.width || 0),
       h: Math.round(rect?.height || 0),
-      tabs,
     };
   });
-  check(
-    "live home mounts persistent top group tab bar before #contents with visible full-width layout",
-    topTabBar.present && topTabBar.beforeContents && topTabBar.w > 400 && topTabBar.h > 24 && topTabBar.tabs[0] === "全部" && topTabBar.tabs.includes("实测分组"),
-    topTabBar,
-  );
-  if (topTabBar.present) {
-    await page.locator('.ytt-group-tab', { hasText: "实测分组" }).click();
-    await page.waitForSelector(".ytt-filter-subbar", { timeout: 5000 }).catch(() => {});
-    const activeTabCheck = await page.evaluate(() => ({
-      hasSubbar: Boolean(document.querySelector(".ytt-filter-subbar")),
-      mode: document.querySelector(".ytt-mode-btn.ytt-active")?.dataset.yttMode || "",
+  check("live home has zero legacy .ytt-filter-bar", nativeChipBar.legacyFilterBars === 0, nativeChipBar);
+  if (nativeChipBar.hasBar) {
+    check(
+      "live home injects .ytt-native-chip right after native 全部 chip with visible pill layout",
+      nativeChipBar.insertedAtIndex1 && nativeChipBar.labels.includes("实测分组") && nativeChipBar.w > 30 && nativeChipBar.h >= 28,
+      nativeChipBar,
+    );
+    await page.locator(".ytt-native-chip", { hasText: "实测分组" }).click();
+    await page.waitForSelector("#ytt-direction-stage .ytt-video-card", { timeout: 15000 }).catch(() => {});
+    const stageState = await page.evaluate(() => ({
+      hasStage: Boolean(document.getElementById("ytt-direction-stage")),
+      cards: document.querySelectorAll("#ytt-direction-stage .ytt-video-card").length,
+      nativeHidden: document.querySelector('ytd-browse[page-subtype="home"]:not([hidden]) ytd-rich-grid-renderer > #contents')?.hidden === true,
+      firstDimmed: Boolean(document.querySelector("[data-ytt-native-dimmed]")),
     }));
-    check("clicking live home group tab activates filter subbar defaulting to topic mode", activeTabCheck.hasSubbar && activeTabCheck.mode === "topic", activeTabCheck);
-    await page.screenshot({ path: path.join(shots, "home-group-tabs.png") });
-    await page.locator('.ytt-group-tab', { hasText: "全部" }).click();
+    check(
+      "clicking live Home .ytt-native-chip mounts #ytt-direction-stage, dims native 全部, and loads InnerTube search videos",
+      stageState.hasStage && stageState.nativeHidden && stageState.firstDimmed && stageState.cards > 0,
+      stageState,
+    );
+    await page.screenshot({ path: path.join(shots, "home-direction-stage.png") });
+    await page.locator("[data-ytt-native-dimmed]").first().click();
     await page.waitForTimeout(400);
+    const restoredNative = await page.evaluate(() => ({
+      stageGone: !document.getElementById("ytt-direction-stage"),
+      nativeVisible: document.querySelector('ytd-browse[page-subtype="home"]:not([hidden]) ytd-rich-grid-renderer > #contents')?.hidden === false,
+    }));
+    check("clicking dimmed native 全部 restores native Home immediately", restoredNative.stageGone && restoredNative.nativeVisible, restoredNative);
   }
+
+  // Verify Phase 3 sidebar group -> #ytt-group-workspace + management panel on real YouTube.
+  if (!(await page.locator("#ytt-guide-groups").isVisible().catch(() => false))) {
+    await page.locator("#guide-button button, yt-icon-button#guide-button").first().click().catch(() => {});
+    await page.waitForTimeout(800);
+  }
+  await page.locator("#ytt-guide-groups .ytt-guide-item[data-group-id]", { hasText: "实测分组" }).locator(".ytt-guide-main").click();
+  await page.waitForSelector("#ytt-group-workspace", { timeout: 10000 }).catch(() => {});
+  await page.locator('[data-ytt-ws-action="toggle-panel"]').click().catch(() => {});
+  await page.waitForTimeout(800);
+  const wsLiveState = await page.evaluate(() => ({
+    hasWorkspace: Boolean(document.getElementById("ytt-group-workspace")),
+    title: document.querySelector("#ytt-group-workspace .ytt-ws-title")?.textContent?.trim() || "",
+    hasPanel: Boolean(document.querySelector("#ytt-group-workspace .ytt-ws-panel")),
+    hasKeywords: Boolean(document.querySelector("#ytt-group-workspace .ytt-ws-keywords-section")),
+  }));
+  check(
+    "clicking sidebar group opens #ytt-group-workspace with collapsible management panel",
+    wsLiveState.hasWorkspace && wsLiveState.title === "实测分组" && wsLiveState.hasPanel && wsLiveState.hasKeywords,
+    wsLiveState,
+  );
+  await page.screenshot({ path: path.join(shots, "home-group-workspace.png") });
+  await page.locator("ytd-masthead a#logo").first().click();
+  await page.waitForTimeout(600);
 }
 await page.screenshot({ path: path.join(shots, "home-again.png") });
 check("no errors on the page from the extension", !errors.some((e) => e.includes("ytt") || e.includes(id)), errors.slice(0, 3));
